@@ -1,5 +1,8 @@
 (() => {
-  const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
+  // Runs in quill's isolated content world: page scripts can't see this code
+  // or the handler. The handler reference is taken before any page script runs.
+  const handler = window.webkit.messageHandlers.quill;
+  const send = (msg) => handler.postMessage(JSON.stringify(msg));
 
   const scroll = (y) => () => window.scrollBy({ top: y(), behavior: "instant" });
   const scrollTo = (y) => () => window.scrollTo({ top: y(), behavior: "instant" });
@@ -272,6 +275,8 @@
   window.addEventListener(
     "keydown",
     (e) => {
+      // Synthetic events dispatched by page scripts are not keypresses.
+      if (!e.isTrusted) return;
       if (hints) return hintKey(e);
       const active = deepActiveElement();
       if (isEditable(active)) {

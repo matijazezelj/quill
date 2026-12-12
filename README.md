@@ -96,6 +96,9 @@ echo '{"id":4,"cmd":"history_search","query":"rust","limit":5}' | nc -U "$SOCK"
 
 ## Security
 
+- Page JavaScript can't reach quill's bridge. `assets/inject.js` runs in an isolated WebKit content world (`quill`), and its message handler is registered only in that world, so page scripts can't see or call it, and can't see or change inject.js. Tabs have no `window.ipc`. Messages are accepted only from the main frame. Synthetic key events dispatched by the page are ignored (`isTrusted`). The `unsafe` code for this lives in `src/macos.rs`.
+- Rust still treats every message from a page as untrusted: commands are checked against an allowlist (serde enums), lengths are capped, URLs must be `http(s)` or `about:blank`, and commands from background tabs are ignored.
+
 - Only `http`, `https` and `about:blank` navigations are allowed, in every frame; refusals are logged to stderr.
 - Camera and microphone requests are denied.
 - Web inspector is on in debug builds only.

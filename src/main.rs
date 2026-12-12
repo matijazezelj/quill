@@ -1,5 +1,6 @@
 mod control;
 mod history;
+mod macos;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
 use wry::{
     NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebView, WebViewBuilder,
-    WebViewBuilderExtDarwin, WebViewExtMacOS,
+    WebViewBuilderExtMacos, WebViewExtMacOS,
 };
 
 const APP_NAME: &str = "quill";
@@ -366,24 +367,20 @@ impl Browser {
             self.proxy.clone(),
             self.proxy.clone(),
         );
+        let config = macos::tab_configuration(DATA_STORE_ID, INJECT_JS, move |msg| {
+            let _ = p1.send_event(UserEvent::Page { tab: id, msg });
+        });
         let webview = WebViewBuilder::new()
+            .with_webview_configuration(config)
             .with_url(START_URL)
             .with_bounds(tab_bounds(&self.window))
             .with_visible(false)
-            .with_data_store_identifier(DATA_STORE_ID)
             .with_devtools(cfg!(debug_assertions))
-            .with_initialization_script_for_main_only(INJECT_JS, true)
             .with_permission_handler(|kind| {
                 eprintln!("{APP_NAME}: denied permission request: {kind:?}");
                 PermissionResponse::Deny
             })
             .with_navigation_handler(|url| allow_navigation(&url))
-            .with_ipc_handler(move |req| {
-                let _ = p1.send_event(UserEvent::Page {
-                    tab: id,
-                    msg: req.into_body(),
-                });
-            })
             // target=_blank and window.open become a new tab in this window.
             .with_new_window_req_handler(move |url, _| {
                 let _ = p4.send_event(UserEvent::NewWindow { tab: id, url });
