@@ -93,6 +93,8 @@ Ads and trackers are blocked with WebKit content rule lists: EasyList, EasyPriva
 
     scripts/update-blocklists.sh    # download, verify checksums, install; run again to update
 
+The script drops element-hiding rules that apply to every site: WebKit turns them into one large stylesheet in every tab's process, which cost about 50 MB per tab. Request blocking and per-site hiding rules are kept, so an emptied ad slot may stay visible on sites without per-site rules.
+
 The lists go to `~/Library/Application Support/quill/blocklists/`; quill picks up changes at its next start. Compiling them takes a few seconds and happens only when a list or the allowlist changes; WebKit keeps the compiled lists, so a normal start loads them in milliseconds. Pages loaded while lists are still compiling aren't blocked yet.
 
 `SPC b` turns blocking off for the current site (and its subdomains), or back on. The sites are kept in `unblocked-sites.txt` in the data dir, one per line, and the tab strip and title show `unblocked` on them. Each list gets one extra rule that lifts it on those sites, so WebKit decides per request from the address of the page you're on. The catch is that a toggle recompiles the lists: meanwhile the tab strip shows "updating block lists…" and the old lists stay in effect, then the tab reloads.

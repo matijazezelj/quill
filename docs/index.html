@@ -75,6 +75,14 @@ a{color:var(--accent)}
 .flow span{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .flow b{color:var(--accent);font-size:20px}
 video{display:block;width:100%;height:auto;margin-top:20px;border-radius:12px;background:#1b1c22;box-shadow:0 20px 50px -25px #0008}
+.bars{margin-top:22px;display:grid;gap:12px;max-width:820px}
+.bar-row{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:14px;align-items:center}
+.bar-row span{font-weight:600}
+.bar-track{background:var(--panel);border-radius:8px;overflow:hidden}
+.bar-fill{background:var(--soft);color:#fff;padding:8px 10px;border-radius:8px;font-weight:600;white-space:nowrap;font-size:15px}
+.bar-fill.q{background:var(--accent);color:light-dark(#fff,#0b0b10)}
+.note2{font-size:14px;color:var(--soft);margin-top:18px}
+@media(max-width:560px){.bar-row{grid-template-columns:minmax(0,1fr)}}
 .limits{border-left:4px solid var(--hint);padding:2px 0 2px 18px}
 .stack-line{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .stack-line code{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13px}
@@ -119,7 +127,7 @@ footer{color:var(--soft);font-size:14px}
 </header>
 
 <nav class="jump scroll" aria-label="Sections">
-  <a href="#demo">Demo</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
+  <a href="#demo">Demo</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#memory">Memory</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
 </nav>
 
 <section class="band" id="demo">
@@ -151,7 +159,7 @@ footer{color:var(--soft);font-size:14px}
 <section class="band alt" id="blocking">
   <div class="wrap">
     <h2>Ads and trackers blocked inside WebKit</h2>
-    <p>quill compiles EasyList, EasyPrivacy, Peter Lowe's list and uBlock's filters and badware lists into WebKit content rule lists (about 257,000 rules). WebKit applies them before each request and hides ad elements, so blocking adds no extension and no per-page script.</p>
+    <p>quill compiles EasyList, EasyPrivacy, Peter Lowe's list and uBlock's filters and badware lists into WebKit content rule lists (about 244,000 rules). WebKit applies them before each request and hides known ad elements site by site, so blocking adds no extension and no per-page script.</p>
     <div class="flow" aria-label="How lists get into quill">
       <span>update-blocklists.sh downloads lists</span><b>→</b><span>checksums verified</span><b>→</b><span>WebKit compiles once (~6 s)</span><b>→</b><span>later launches load them in ~50 ms</span>
     </div>
@@ -159,7 +167,16 @@ footer{color:var(--soft);font-size:14px}
   </div>
 </section>
 
-<section class="band" id="raycast">
+<section class="band" id="memory">
+  <div class="wrap">
+    <h2>Ad blocking on, and still lighter than qutebrowser in this test</h2>
+    <p>The same five public pages open in five tabs, measured 30 seconds after loading. The figure is the memory footprint (what Activity Monitor calls Memory) summed over the browser and all its helper processes, median of three samples.</p>
+    <div class="bars" id="membars"></div>
+    <p class="note2">Measured 12 December 2026 on a MacBook Pro (M3 Pro, 36 GB), macOS 27.3. Pages: Wikipedia (Rust), Hacker News, a GitHub repository, MDN (HTML) and The Guardian. qutebrowser ran in a fresh profile, where its ad blocker has no lists yet. Safari wasn't measured, because it would have run with the tester's own windows and extensions. Energy use hasn't been measured yet.</p>
+  </div>
+</section>
+
+<section class="band alt" id="raycast">
   <div class="wrap">
     <h2>Raycast and scripts drive it through a local socket</h2>
     <p>A Unix socket (owner-only, never TCP) speaks newline-delimited JSON: <code>open</code>, <code>list_tabs</code>, <code>focus_tab</code>, <code>close_tab</code>, <code>back</code>, <code>forward</code>, <code>reload</code> and <code>history_search</code>.</p>
@@ -169,21 +186,21 @@ footer{color:var(--soft);font-size:14px}
   </div>
 </section>
 
-<section class="band alt" id="mac">
+<section class="band" id="mac">
   <div class="wrap">
     <h2>A real Mac app</h2>
     <div class="grid" id="maclist"></div>
   </div>
 </section>
 
-<section class="band" id="security">
+<section class="band alt" id="security">
   <div class="wrap">
     <h2>Pages can't reach the browser</h2>
     <div class="grid" id="seclist"></div>
   </div>
 </section>
 
-<section class="band alt" id="limits">
+<section class="band" id="limits">
   <div class="wrap">
     <h2>What it doesn't do yet</h2>
     <div class="limits"><ul id="limitlist"></ul></div>
@@ -191,7 +208,7 @@ footer{color:var(--soft);font-size:14px}
   </div>
 </section>
 
-<section class="band" id="install">
+<section class="band alt" id="install">
   <div class="wrap">
     <h2>Build it yourself</h2>
     <p>Needs macOS 14 or later on Apple Silicon and a Rust toolchain. The install script builds <code>quill.app</code>, signs it ad hoc and puts it in <code>~/Applications</code>; the second script fetches and verifies the block lists.</p>
@@ -246,6 +263,10 @@ scripts/update-blocklists.sh</code></pre>
     ['Untrusted by default', ['Every message checked against an allowlist, with size caps','Only http, https and about:blank load, in every frame','Background tabs can\'t send commands']],
     ['Quiet about permissions', ['Camera, microphone and other permission requests are denied','Socket and data folder readable by you only','Web inspector only in debug builds']]
   ]);
+  const mem = [['quill, ad blocking on', 532, 'q'], ['quill, ad blocking off', 533, 'q'], ['qutebrowser 3.7', 600, '']];
+  const top = Math.max(...mem.map(m => m[1]));
+  document.getElementById('membars').innerHTML = mem.map(([n, v, c]) =>
+    `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / top * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
   document.getElementById('limitlist').innerHTML = [
     'No passkeys or security keys (WebAuthn): that needs Apple\'s restricted browser entitlement and a Developer ID build',
     'No password manager integration yet (planned: Vaultwarden through the bw CLI)',
