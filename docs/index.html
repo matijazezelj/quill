@@ -74,6 +74,7 @@ a{color:var(--accent)}
 .flow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:22px 0 6px;font-weight:600}
 .flow span{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .flow b{color:var(--accent);font-size:20px}
+video{display:block;width:100%;height:auto;margin-top:20px;border-radius:12px;background:#1b1c22;box-shadow:0 20px 50px -25px #0008}
 .limits{border-left:4px solid var(--hint);padding:2px 0 2px 18px}
 .stack-line{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .stack-line code{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13px}
@@ -118,10 +119,21 @@ footer{color:var(--soft);font-size:14px}
 </header>
 
 <nav class="jump scroll" aria-label="Sections">
-  <a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
+  <a href="#demo">Demo</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
 </nav>
 
-<section class="band" id="keys">
+<section class="band" id="demo">
+  <div class="wrap">
+    <h2>50 seconds, no mouse</h2>
+    <p>Opening a page, scrolling, following a link by its hint, opening a story in a background tab, switching and closing tabs, the Space menu and editing the URL. The keys pressed are shown under the window.</p>
+    <video controls muted playsinline preload="metadata" poster="quill-demo-poster.jpg" width="1280" height="864">
+      <source src="quill-demo.mp4" type="video/mp4">
+      <a href="quill-demo.mp4">Download the demo video (MP4, 2 MB)</a>
+    </video>
+  </div>
+</section>
+
+<section class="band alt" id="keys">
   <div class="wrap">
     <h2>Every action is a key or two</h2>
     <p>Normal mode when you're not typing in a field; focusing a field switches to insert mode (shown as <code>[insert]</code> in the title) and <kbd>Esc</kbd> leaves it. Space opens a popup of everything under it, and a pause after <kbd>g</kbd> does the same for the <kbd>g</kbd> keys.</p>
@@ -129,14 +141,14 @@ footer{color:var(--soft);font-size:14px}
   </div>
 </section>
 
-<section class="band alt" id="browsing">
+<section class="band" id="browsing">
   <div class="wrap">
     <h2>Browsing, tabs and the things you'd miss</h2>
     <div class="grid" id="features"></div>
   </div>
 </section>
 
-<section class="band" id="blocking">
+<section class="band alt" id="blocking">
   <div class="wrap">
     <h2>Ads and trackers blocked inside WebKit</h2>
     <p>quill compiles EasyList, EasyPrivacy, Peter Lowe's list and uBlock's filters and badware lists into WebKit content rule lists (about 257,000 rules). WebKit applies them before each request and hides ad elements, so blocking adds no extension and no per-page script.</p>
@@ -147,7 +159,7 @@ footer{color:var(--soft);font-size:14px}
   </div>
 </section>
 
-<section class="band alt" id="raycast">
+<section class="band" id="raycast">
   <div class="wrap">
     <h2>Raycast and scripts drive it through a local socket</h2>
     <p>A Unix socket (owner-only, never TCP) speaks newline-delimited JSON: <code>open</code>, <code>list_tabs</code>, <code>focus_tab</code>, <code>close_tab</code>, <code>back</code>, <code>forward</code>, <code>reload</code> and <code>history_search</code>.</p>
@@ -157,21 +169,21 @@ footer{color:var(--soft);font-size:14px}
   </div>
 </section>
 
-<section class="band" id="mac">
+<section class="band alt" id="mac">
   <div class="wrap">
     <h2>A real Mac app</h2>
     <div class="grid" id="maclist"></div>
   </div>
 </section>
 
-<section class="band alt" id="security">
+<section class="band" id="security">
   <div class="wrap">
     <h2>Pages can't reach the browser</h2>
     <div class="grid" id="seclist"></div>
   </div>
 </section>
 
-<section class="band" id="limits">
+<section class="band alt" id="limits">
   <div class="wrap">
     <h2>What it doesn't do yet</h2>
     <div class="limits"><ul id="limitlist"></ul></div>
@@ -179,7 +191,7 @@ footer{color:var(--soft);font-size:14px}
   </div>
 </section>
 
-<section class="band alt" id="install">
+<section class="band" id="install">
   <div class="wrap">
     <h2>Build it yourself</h2>
     <p>Needs macOS 14 or later on Apple Silicon and a Rust toolchain. The install script builds <code>quill.app</code>, signs it ad hoc and puts it in <code>~/Applications</code>; the second script fetches and verifies the block lists.</p>
