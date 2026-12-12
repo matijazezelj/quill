@@ -41,16 +41,38 @@ const TABSTRIP_HTML: &str = include_str!("../assets/tabstrip.html");
 enum UserEvent {
     Control(control::Command, control::ReplySender),
     Quit,
-    Committed { tab: u64, url: String },
-    DownloadStarted { url: String, path: PathBuf },
-    DownloadDone { url: String, ok: bool },
+    Committed {
+        tab: u64,
+        url: String,
+    },
+    DownloadStarted {
+        tab: u64,
+        url: String,
+        path: PathBuf,
+    },
+    DownloadDone {
+        url: String,
+        ok: bool,
+    },
     Menu(MenuId),
-    Page { tab: u64, msg: String },
+    Page {
+        tab: u64,
+        msg: String,
+    },
     CmdLine(String),
     Strip(String),
-    Title { tab: u64, title: String },
-    Url { tab: u64, url: String },
-    NewWindow { tab: u64, url: String },
+    Title {
+        tab: u64,
+        title: String,
+    },
+    Url {
+        tab: u64,
+        url: String,
+    },
+    NewWindow {
+        tab: u64,
+        url: String,
+    },
 }
 
 // Page messages come from untrusted page JS: anything that doesn't parse into
@@ -306,6 +328,8 @@ struct Tab {
     pending_url: Option<String>,
     /// The initial about:blank has finished loading.
     blank_ready: bool,
+    /// URL of the page actually shown (last committed navigation).
+    committed_url: String,
     /// Restored but not yet shown: `pending_url` waits until the tab is activated.
     lazy: bool,
     insert_mode: bool,
@@ -426,6 +450,7 @@ impl Browser {
                 *path = downloads::unique_destination(path, &taken);
                 taken.push(path.clone());
                 let _ = p5.send_event(UserEvent::DownloadStarted {
+                    tab: id,
                     url,
                     path: path.clone(),
                 });
@@ -452,6 +477,7 @@ impl Browser {
             url: url.to_string(),
             pending_url: (url != START_URL).then(|| url.to_string()),
             blank_ready: false,
+            committed_url: START_URL.to_string(),
             lazy: false,
             insert_mode: false,
             visit: None,
@@ -826,6 +852,7 @@ impl Browser {
             }
             UserEvent::Committed { tab, url } => {
                 if let Some(i) = self.index_of(tab) {
+                    self.tabs[i].committed_url = url.clone();
                     self.tabs[i].visit = None;
                     if url != START_URL {
                         match self.history.add_visit(&url, "") {
@@ -839,7 +866,14 @@ impl Browser {
                 let _ = reply.send(self.control(cmd));
             }
             UserEvent::Quit => return false,
-            UserEvent::DownloadStarted { url, path } => {
+            UserEvent::DownloadStarted { tab, url, path } => {
+                // The navigation became a download and never committed, so the tab
+                // still shows its previous page; don't save the download URL as its URL.
+                if let Some(i) = self.index_of(tab) {
+                    let tab = &mut self.tabs[i];
+                    tab.pending_url = None;
+                    tab.url = tab.committed_url.clone();
+                }
                 self.downloads.push((url, path));
                 self.update_download_status();
             }
