@@ -144,7 +144,7 @@ footer{color:var(--soft);font-size:14px}
 <section class="band alt" id="keys">
   <div class="wrap">
     <h2>Every action is a key or two</h2>
-    <p>Normal mode when you're not typing in a field; focusing a field switches to insert mode (shown as <code>[insert]</code> in the title) and <kbd>Esc</kbd> leaves it. Space opens a popup of everything under it, and a pause after <kbd>g</kbd> does the same for the <kbd>g</kbd> keys.</p>
+    <p>Normal mode when you're not typing in a field; focusing a field switches to insert mode (shown as <code>[insert]</code> in the title) and <kbd>Esc</kbd> leaves it. Focus in a cross-origin frame shows <code>[iframe]</code>. Space opens a popup of everything under it, and a pause after <kbd>g</kbd> does the same for the <kbd>g</kbd> keys.</p>
     <div class="keys" id="keylist"></div>
   </div>
 </section>
@@ -242,11 +242,11 @@ scripts/update-blocklists.sh</code></pre>
 
   fill('features', [
     ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Keyword engines from config.json: gh tokio searches GitHub','Cmd-L / go prefill the current URL for editing']],
-    ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM; F opens in a background tab']],
+    ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM and same-origin iframes; F opens in a background tab']],
     ['Tabs', ['Minimal text tab strip, click or J/K to switch','target=_blank and window.open become tabs','Reopen any of the last 10 closed tabs']],
     ['Session', ['Tabs saved after every change, so a crash loses nothing','Restored on launch; background tabs load only when you visit them','Closing the last tab clears it, Cmd-Q keeps it']],
     ['History', ['Every committed page with its title, in local SQLite','Searchable from Raycast or the socket','Nothing else is recorded']],
-    ['Downloads', ['Straight to ~/Downloads, never overwriting','Quarantine flag set, so Gatekeeper checks them','Progress and result in the tab strip']]
+    ['Downloads', ['Straight to ~/Downloads, never overwriting','Quarantine flag set, so Gatekeeper checks them','Progress and result in the tab strip','Files a page makes itself (CSV exports, canvas images) work too']]
   ]);
   fill('raycastlist', [
     ['Open URL', ['URL or search as an argument or a form','Opens in a new tab and brings it to the front']],
@@ -260,7 +260,7 @@ scripts/update-blocklists.sh</code></pre>
   ]);
   fill('seclist', [
     ['Isolated bridge', ['quill\'s page script runs in its own WebKit content world','Page JavaScript can\'t see it, call it or tamper with it','Fake key events from a page are ignored']],
-    ['Untrusted by default', ['Every message checked against an allowlist, with size caps','Only http, https and about:blank load, in every frame','Background tabs can\'t send commands']],
+    ['Untrusted by default', ['Every message checked against an allowlist, with size caps','Pages load over http and https only; blob:, data: and srcdoc only inside iframes or as downloads','Background tabs can\'t send commands']],
     ['Quiet about permissions', ['Camera, microphone and other permission requests are denied','Socket and data folder readable by you only','Web inspector only in debug builds']]
   ]);
   const mem = [['quill, ad blocking on', 532, 'q'], ['quill, ad blocking off', 533, 'q'], ['qutebrowser 3.7', 600, '']];
@@ -272,7 +272,8 @@ scripts/update-blocklists.sh</code></pre>
     'No password manager integration yet (planned: Vaultwarden through the bw CLI)',
     'No find in page, bookmarks or per-site permission prompts yet',
     'Back/forward history of a tab isn\'t restored after a restart',
-    'A blocking toggle recompiles the lists, which takes a few seconds'
+    'A blocking toggle recompiles the lists, which takes a few seconds',
+    'No hints inside cross-origin iframes; with focus in one, the title shows [iframe] and keys pause until you click the page'
   ].map(t=>`<li>${esc(t)}</li>`).join('');
 }
 </script>
