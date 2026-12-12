@@ -1,0 +1,185 @@
+//! Content blocking: which block lists to load and which sites are exempt.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// Prefix of quill's identifiers in WebKit's rule-list store; other lists there are left alone.
+pub const ID_PREFIX: &str = "quill-";
+
+/// The block lists installed by scripts/update-blocklists.sh, as (identifier, file).
+/// The identifier changes with the file, so WebKit compiles a list again only then.
+pub fn lists(data_dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(data_dir.join("blocklists")) else {
+        return Vec::new();
+    };
+    let mut lists: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension()? != "json" {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?.to_string();
+            let meta = entry.metadata().ok()?;
+            let modified = meta
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            let id = format!("{ID_PREFIX}{stem}-{}-{}", meta.len(), modified.as_secs());
+            Some((id, path))
+        })
+        .collect();
+    lists.sort();
+    lists
+}
+
+/// The site an http(s) URL belongs to: its lowercase host without a leading "www.".
+pub fn site_of(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next()?;
+    let host = if host_port.starts_with('[') {
+        host_port.split_inclusive(']').next()?
+    } else {
+        host_port.split(':').next()?
+    };
+    let host = host.to_ascii_lowercase();
+    let site = host.strip_prefix("www.").unwrap_or(&host);
+    (!site.is_empty()).then(|| site.to_string())
+}
+
+/// Sites where blocking is off, one per line in a text file. A site covers its subdomains.
+pub struct Allowlist {
+    path: PathBuf,
+    sites: BTreeSet<String>,
+}
+
+impl Allowlist {
+    pub fn load(path: PathBuf) -> Self {
+        let sites = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect();
+        Allowlist { path, sites }
+    }
+
+    pub fn covers(&self, site: &str) -> bool {
+        self.sites.iter().any(|s| within(site, s))
+    }
+
+    /// Part of the compiled lists' identifiers, so they're compiled again when the sites change.
+    pub fn tag(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.sites.hash(&mut hasher);
+        format!("{:016x}", hasher.finish())
+    }
+
+    /// The rule appended to every block list: on pages of these sites (and their
+    /// subdomains) the list's earlier rules don't apply. WebKit matches `if-domain`
+    /// against the top-level page, so it decides before each request, iframes included.
+    pub fn exception_rule(&self) -> Option<String> {
+        if self.sites.is_empty() {
+            return None;
+        }
+        let domains: Vec<String> = self.sites.iter().map(|s| format!("*{s}")).collect();
+        Some(
+            serde_json::json!({
+                "trigger": { "url-filter": ".*", "if-domain": domains },
+                "action": { "type": "ignore-previous-rules" },
+            })
+            .to_string(),
+        )
+    }
+
+    /// Turns blocking for `site` off, or back on if it was off; returns whether it's now off.
+    pub fn toggle(&mut self, site: &str) -> std::io::Result<bool> {
+        let off = if self.covers(site) {
+            self.sites.retain(|s| !within(site, s));
+            false
+        } else {
+            self.sites.insert(site.to_string());
+            true
+        };
+        let text: String = self.sites.iter().map(|s| format!("{s}\n")).collect();
+        std::fs::write(&self.path, text)?;
+        Ok(off)
+    }
+}
+
+/// A block list's JSON with `rule` appended as its last rule.
+pub fn with_rule(list: &str, rule: Option<&str>) -> Option<String> {
+    let Some(rule) = rule else {
+        return Some(list.to_string());
+    };
+    let body = list.trim_end().strip_suffix(']')?.trim_end();
+    let separator = if body.trim_start() == "[" { "" } else { "," };
+    Some(format!("{body}{separator}{rule}]"))
+}
+
+/// `site` is `entry` or one of its subdomains.
+fn within(site: &str, entry: &str) -> bool {
+    site == entry || site.strip_suffix(entry).is_some_and(|p| p.ends_with('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sites() {
+        assert_eq!(
+            site_of("https://www.Example.com/a?b").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            site_of("http://user:pw@news.example.com:8080/").as_deref(),
+            Some("news.example.com")
+        );
+        assert_eq!(site_of("https://[::1]:8080/").as_deref(), Some("[::1]"));
+        assert_eq!(site_of("about:blank"), None);
+        assert_eq!(site_of("file:///etc/hosts"), None);
+    }
+
+    #[test]
+    fn allowlist_covers_subdomains_and_toggles() {
+        let dir = std::env::temp_dir().join(format!("quill-allowlist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("unblocked-sites.txt");
+        let mut list = Allowlist::load(path.clone());
+        assert!(list.toggle("example.com").unwrap());
+        assert!(list.covers("example.com") && list.covers("news.example.com"));
+        assert!(!list.covers("badexample.com"));
+        let reloaded = Allowlist::load(path.clone());
+        assert!(reloaded.covers("example.com"));
+        // Toggling from a subdomain turns the covering site back on.
+        assert!(!list.toggle("news.example.com").unwrap());
+        assert!(!list.covers("example.com"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn exception_rule_is_appended() {
+        let dir = std::env::temp_dir().join(format!("quill-rule-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut list = Allowlist::load(dir.join("unblocked-sites.txt"));
+        assert_eq!(list.exception_rule(), None);
+        let empty_tag = list.tag();
+        list.toggle("example.com").unwrap();
+        assert_ne!(list.tag(), empty_tag);
+        let rule = list.exception_rule().unwrap();
+        let json = with_rule("[{\"a\":1}]\n", Some(&rule)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed[1]["trigger"]["if-domain"][0], "*example.com");
+        assert_eq!(parsed[1]["action"]["type"], "ignore-previous-rules");
+        assert_eq!(with_rule("[ ]", Some("{}")).as_deref(), Some("[{}]"));
+        assert_eq!(with_rule("not a list", Some("{}")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1,3 +1,4 @@
+mod blocking;
 mod control;
 mod downloads;
 mod history;
@@ -41,6 +42,8 @@ const TABSTRIP_HTML: &str = include_str!("../assets/tabstrip.html");
 enum UserEvent {
     Control(control::Command, control::ReplySender),
     Quit,
+    /// A set of content-blocking rule lists is ready (see `Browser::load_blocking`).
+    RulesReady,
     Committed {
         tab: u64,
         url: String,
@@ -89,6 +92,7 @@ enum PageCmd {
     Forward,
     Reload,
     YankUrl,
+    ToggleBlocking,
     Mode { mode: Mode },
     OpenBackground { url: String },
 }
@@ -321,6 +325,7 @@ fn build_ui_webview(
 struct Tab {
     id: u64,
     webview: WebView,
+    content: macos::ContentController,
     title: String,
     url: String,
     /// Loaded once the initial about:blank has committed, so the tab already has
@@ -336,6 +341,9 @@ struct Tab {
     /// History row of the current page, for filling in its title later.
     visit: Option<i64>,
 }
+
+/// (generation, identifiers, lists) of a loaded set of block lists.
+type StagedRules = (u64, Vec<String>, Vec<macos::RuleList>);
 
 struct Browser {
     window: Window,
@@ -356,6 +364,18 @@ struct Browser {
     /// Destinations still being written, shared with every tab's download handler.
     in_flight: Rc<RefCell<Vec<PathBuf>>>,
     download_status: String,
+    /// Installed block lists: (identifier without the allowlist tag, file).
+    blocklists: Vec<(String, PathBuf)>,
+    /// The rule lists every tab uses.
+    rule_lists: Vec<macos::RuleList>,
+    unblocked: blocking::Allowlist,
+    /// Bumped by every `load_blocking`; only the latest set of lists is used.
+    blocking_generation: u64,
+    /// A loaded set of lists waiting for `UserEvent::RulesReady`.
+    staged_rules: Rc<RefCell<Option<StagedRules>>>,
+    /// Reload the active tab once the lists being loaded are in use.
+    reload_after_rules: bool,
+    blocking_status: String,
 }
 
 impl Browser {
@@ -364,6 +384,8 @@ impl Browser {
         proxy: EventLoopProxy<UserEvent>,
         history: history::History,
         session_path: PathBuf,
+        blocklists: Vec<(String, PathBuf)>,
+        unblocked: blocking::Allowlist,
     ) -> Self {
         let p = proxy.clone();
         let strip = build_ui_webview(
@@ -405,6 +427,13 @@ impl Browser {
             downloads: Vec::new(),
             in_flight: Rc::default(),
             download_status: String::new(),
+            blocklists,
+            rule_lists: Vec::new(),
+            unblocked,
+            blocking_generation: 0,
+            staged_rules: Rc::default(),
+            reload_after_rules: false,
+            blocking_status: String::new(),
         }
     }
 
@@ -421,7 +450,7 @@ impl Browser {
         );
         let downloads_dir = self.downloads_dir.clone();
         let in_flight = self.in_flight.clone();
-        let config = macos::tab_configuration(DATA_STORE_ID, INJECT_JS, move |msg| {
+        let (config, content) = macos::tab_configuration(DATA_STORE_ID, INJECT_JS, move |msg| {
             let _ = p1.send_event(UserEvent::Page { tab: id, msg });
         });
         let webview = WebViewBuilder::new()
@@ -470,9 +499,11 @@ impl Browser {
             })
             .build_as_child(&self.window)
             .expect("cannot create webview");
+        macos::set_rule_lists(&content, &self.rule_lists);
         Tab {
             id,
             webview,
+            content,
             title: String::new(),
             url: url.to_string(),
             pending_url: (url != START_URL).then(|| url.to_string()),
@@ -572,6 +603,79 @@ impl Browser {
         self.activate(next);
     }
 
+    /// Loads the block lists with the current allowlist's exception rule appended,
+    /// compiling them when that combination isn't in WebKit's store yet (seconds).
+    fn load_blocking(&mut self) {
+        self.blocking_generation += 1;
+        let generation = self.blocking_generation;
+        let tag = self.unblocked.tag();
+        let rule = self.unblocked.exception_rule();
+        let lists: Vec<(String, PathBuf)> = self
+            .blocklists
+            .iter()
+            .map(|(id, path)| (format!("{id}-{tag}"), path.clone()))
+            .collect();
+        let ids: Vec<String> = lists.iter().map(|(id, _)| id.clone()).collect();
+        let remaining = Rc::new(std::cell::Cell::new(lists.len()));
+        let loaded: Rc<RefCell<Vec<macos::RuleList>>> = Rc::default();
+        let (staged, proxy, staged_ids) =
+            (self.staged_rules.clone(), self.proxy.clone(), ids.clone());
+        macos::load_rule_lists(
+            ids,
+            move |id| {
+                let (_, path) = lists.iter().find(|(l, _)| l == id)?;
+                let json = std::fs::read_to_string(path).ok()?;
+                blocking::with_rule(&json, rule.as_deref())
+            },
+            move |result| {
+                match result {
+                    Ok(list) => loaded.borrow_mut().push(list),
+                    Err(e) => eprintln!("{APP_NAME}: blocking: {e}"),
+                }
+                remaining.set(remaining.get() - 1);
+                if remaining.get() == 0 {
+                    *staged.borrow_mut() = Some((generation, staged_ids.clone(), loaded.take()));
+                    let _ = proxy.send_event(UserEvent::RulesReady);
+                }
+            },
+        );
+    }
+
+    fn rules_ready(&mut self) {
+        let Some((generation, ids, lists)) = self.staged_rules.borrow_mut().take() else {
+            return;
+        };
+        if generation != self.blocking_generation {
+            return;
+        }
+        for tab in &self.tabs {
+            macos::set_rule_lists(&tab.content, &lists);
+        }
+        self.rule_lists = lists;
+        macos::prune_rule_lists(blocking::ID_PREFIX, ids);
+        self.blocking_status.clear();
+        if std::mem::take(&mut self.reload_after_rules) {
+            let _ = self.tabs[self.active].webview.reload();
+        }
+        self.refresh_chrome();
+    }
+
+    fn toggle_blocking(&mut self) {
+        let Some(site) = blocking::site_of(&self.tabs[self.active].committed_url) else {
+            return;
+        };
+        if let Err(e) = self.unblocked.toggle(&site) {
+            eprintln!("{APP_NAME}: saving unblocked sites: {e}");
+            return;
+        }
+        if !self.blocklists.is_empty() {
+            self.blocking_status = "updating block lists…".into();
+            self.reload_after_rules = true;
+            self.load_blocking();
+        }
+        self.refresh_chrome();
+    }
+
     fn active_url(&self) -> String {
         let tab = &self.tabs[self.active];
         tab.webview.url().unwrap_or_else(|_| tab.url.clone())
@@ -615,11 +719,16 @@ impl Browser {
         };
         let active = &self.tabs[self.active];
         self.window.set_title(&format!(
-            "[{}/{}] {}{}",
+            "[{}/{}] {}{}{}",
             self.active + 1,
             self.tabs.len(),
             label(active),
-            if active.insert_mode { " [insert]" } else { "" }
+            if active.insert_mode { " [insert]" } else { "" },
+            if blocking::site_of(&active.committed_url).is_some_and(|s| self.unblocked.covers(&s)) {
+                " [unblocked]"
+            } else {
+                ""
+            }
         ));
         let list: Vec<serde_json::Value> = self
             .tabs
@@ -627,10 +736,16 @@ impl Browser {
             .enumerate()
             .map(|(i, t)| serde_json::json!({ "title": label(t), "active": i == self.active }))
             .collect();
+        let status = [self.blocking_status.as_str(), self.download_status.as_str()]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("   ");
         let js = format!(
             "render({}, {})",
             serde_json::Value::Array(list),
-            serde_json::to_string(&self.download_status).unwrap()
+            serde_json::to_string(&status).unwrap()
         );
         let _ = self.strip.evaluate_script(&js);
         self.save_session();
@@ -814,6 +929,7 @@ impl Browser {
                         let _ = webview.reload();
                     }
                     Ok(PageCmd::YankUrl) => copy_to_clipboard(&self.active_url()),
+                    Ok(PageCmd::ToggleBlocking) => self.toggle_blocking(),
                     Ok(PageCmd::OpenBackground { url }) => {
                         if url.len() <= MAX_URL_LEN && allow_navigation(&url) {
                             self.open_background_tab(&url);
@@ -884,6 +1000,7 @@ impl Browser {
                 let _ = reply.send(self.control(cmd));
             }
             UserEvent::Quit => return false,
+            UserEvent::RulesReady => self.rules_ready(),
             UserEvent::DownloadStarted { tab, url, path } => {
                 // The navigation became a download and never committed, so the tab
                 // still shows its previous page; don't save the download URL as its URL.
@@ -986,7 +1103,10 @@ fn main() {
         .expect("cannot create window");
     let session_path = data_dir.join("session.json");
     let saved = session::load(&session_path);
-    let mut browser = Browser::new(window, proxy, history, session_path);
+    let unblocked = blocking::Allowlist::load(data_dir.join("unblocked-sites.txt"));
+    let blocklists = blocking::lists(&data_dir);
+    let mut browser = Browser::new(window, proxy, history, session_path, blocklists, unblocked);
+    browser.load_blocking();
     browser.restore(saved);
     match arg_url() {
         Some(url) => browser.open_tab(&url),

@@ -55,6 +55,7 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 | `SPC h` / `SPC l` | Back / forward |
 | `SPC r` | Reload |
 | `SPC y` | Copy URL |
+| `SPC b` | Turn content blocking off / on for this site |
 | `SPC f` / `SPC F` | Hints: click / background tab |
 
 Command line: shows `open:` (current tab) or `tabOpen:` (new tab). Enter opens, Esc closes. Input that is a URL, `host.tld[/...]` or `localhost[:port]` is opened (`https://` added when there's no scheme); anything else is a Google search.
@@ -83,6 +84,16 @@ Open tabs (URL and title) and the active tab are saved to `session.json` after e
 ## Downloads
 
 Saved to `~/Downloads` without asking. An existing file is never overwritten (` (1)` is added), and the target must be a plain file directly inside `~/Downloads`. Finished files get the `com.apple.quarantine` flag so Gatekeeper checks them when opened. Progress and the last result (`↓`, `✓`, `✗`) show at the right of the tab strip.
+
+## Content blocking
+
+Ads and trackers are blocked with WebKit content rule lists: EasyList, EasyPrivacy, Peter Lowe's list and uBlock's filters and badware lists, as converted to WebKit's format by [bnema/ublock-webkit-filters](https://github.com/bnema/ublock-webkit-filters).
+
+    scripts/update-blocklists.sh    # download, verify checksums, install; run again to update
+
+The lists go to `~/Library/Application Support/quill/blocklists/`; quill picks up changes at its next start. Compiling them takes a few seconds and happens only when a list or the allowlist changes; WebKit keeps the compiled lists, so a normal start loads them in milliseconds. Pages loaded while lists are still compiling aren't blocked yet.
+
+`SPC b` turns blocking off for the current site (and its subdomains), or back on. The sites are kept in `unblocked-sites.txt` in the data dir, and the title shows `[unblocked]` on them. Each list gets one extra rule that lifts it on those sites, so WebKit decides per request from the page's address, iframes included; the catch is that a toggle recompiles the lists, during which the tab strip shows "updating block lists…" and the old lists stay in effect, then the page reloads.
 
 ## Control socket
 

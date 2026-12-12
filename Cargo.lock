@@ -1716,6 +1716,7 @@ dependencies = [
 name = "quill"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "directories",
  "muda",
  "objc2",

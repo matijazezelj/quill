@@ -48,6 +48,7 @@
     " l": ["forward", { cmd: "forward" }],
     " r": ["reload", { cmd: "reload" }],
     " y": ["copy URL", { cmd: "yank_url" }],
+    " b": ["toggle blocking for site", { cmd: "toggle_blocking" }],
     " f": ["hint: click", hint(false)],
     " F": ["hint: background tab", hint(true)],
   };
