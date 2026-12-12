@@ -6,6 +6,7 @@ A minimal, keyboard-driven browser for macOS (Apple Silicon), built on wry/tao (
 
     cargo build
     cargo run
+    cargo run -- example.com     # optional start URL; https:// added when no scheme
 
 Requires macOS 14+ (named persistent WebKit data store).
 

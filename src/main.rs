@@ -31,6 +31,23 @@ fn is_allowed_url(url: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://") || lower == "about:blank"
 }
 
+fn start_url() -> String {
+    let Some(arg) = std::env::args().nth(1) else {
+        return START_URL.to_string();
+    };
+    let url = if arg.contains("://") || arg == "about:blank" {
+        arg
+    } else {
+        format!("https://{arg}")
+    };
+    if is_allowed_url(&url) {
+        url
+    } else {
+        eprintln!("{APP_NAME}: refused start URL {url}");
+        START_URL.to_string()
+    }
+}
+
 fn build_menu(close_tab: &MenuItem) -> Menu {
     let app = Submenu::with_items(
         APP_NAME,
@@ -112,7 +129,7 @@ fn main() {
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)
         .expect("cannot create window");
-    let mut tab = Some(build_tab(&window, START_URL).expect("cannot create webview"));
+    let mut tab = Some(build_tab(&window, &start_url()).expect("cannot create webview"));
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
