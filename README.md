@@ -98,6 +98,25 @@ echo '{"id":3,"cmd":"focus_tab","tab":1}' | socat - UNIX-CONNECT:"$SOCK"
 echo '{"id":4,"cmd":"history_search","query":"rust","limit":5}' | nc -U "$SOCK"
 ```
 
+## Raycast extension
+
+In `raycast/`: TypeScript on `@raycast/api`, talking to the control socket with Node's `net` module.
+
+| Command | What it does |
+|---|---|
+| Open URL | Argument or form (URL or search, "New tab" on by default); opens in quill and brings that tab to the front |
+| Search Tabs | Lists open tabs. Enter switches to the tab, ⌘⌫ closes it |
+| Search History | Searches history as you type. Enter opens the page in a new tab |
+
+When quill isn't running the commands say so instead of failing.
+
+```sh
+cd raycast
+npm install
+npm run dev      # loads the extension into Raycast
+npm run lint
+```
+
 ## History
 
 `~/Library/Application Support/quill/history.db` (SQLite), table `visits(url, title, visited_at)` with `visited_at` in unix seconds. A row is added when a navigation commits (not for `about:blank`) and gets its title when the page sets one. Nothing else is recorded.
