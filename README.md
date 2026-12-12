@@ -17,7 +17,7 @@ Requires macOS 14+ (named persistent WebKit data store).
 
 ## Keybindings
 
-Normal mode (focus not in a text field):
+Normal mode is when focus isn't in a text field. Focusing a text field (by click or by the page) switches to insert mode, shown as `[insert]` in the window title; Esc leaves it.
 
 | Key | Action |
 |---|---|
@@ -25,6 +25,12 @@ Normal mode (focus not in a text field):
 | `go` | Command line prefilled with the current URL |
 | `J` / `K`, `gt` | Next / previous tab, next tab |
 | `x` / `X` | Close tab / reopen last closed (last 10 kept) |
+| `j` / `k` | Scroll down / up |
+| `d` / `u` | Half page down / up |
+| `gg` / `G` | Top / bottom |
+| `H` / `L` | Back / forward |
+| `r` | Reload |
+| `yy` | Copy the current URL |
 
 Command line: Enter opens, Esc closes. Input that is a URL, `host.tld[/...]` or `localhost[:port]` is opened (`https://` added when there's no scheme); anything else is a Google search.
 

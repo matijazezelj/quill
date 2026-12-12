@@ -47,6 +47,18 @@ enum PageCmd {
     PrevTab,
     CloseTab,
     ReopenTab,
+    Back,
+    Forward,
+    Reload,
+    YankUrl,
+    Mode { mode: Mode },
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    Normal,
+    Insert,
 }
 
 #[derive(Debug, Deserialize)]
@@ -226,6 +238,21 @@ fn cmdline_bounds(window: &Window) -> Rect {
     rect(0.0, (h - CMDLINE_HEIGHT).max(0.0), w, CMDLINE_HEIGHT)
 }
 
+fn copy_to_clipboard(text: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let child = Command::new("/usr/bin/pbcopy")
+        .stdin(Stdio::piped())
+        .spawn();
+    let result = child.and_then(|mut child| {
+        child.stdin.take().unwrap().write_all(text.as_bytes())?;
+        child.wait()
+    });
+    if let Err(e) = result {
+        eprintln!("{APP_NAME}: cannot copy to clipboard: {e}");
+    }
+}
+
 fn allow_navigation(url: &str) -> bool {
     let ok = is_allowed_url(url);
     if !ok {
@@ -260,6 +287,7 @@ struct Tab {
     /// Loaded once the initial about:blank has committed, so the tab already has
     /// a document with inject.js while a slow or failing first load is pending.
     pending_url: Option<String>,
+    insert_mode: bool,
 }
 
 struct Browser {
@@ -350,6 +378,7 @@ impl Browser {
             title: String::new(),
             url: url.to_string(),
             pending_url: (url != START_URL).then(|| url.to_string()),
+            insert_mode: false,
         }
     }
 
@@ -443,11 +472,13 @@ impl Browser {
                 t.title.clone()
             }
         };
+        let active = &self.tabs[self.active];
         self.window.set_title(&format!(
-            "[{}/{}] {}",
+            "[{}/{}] {}{}",
             self.active + 1,
             self.tabs.len(),
-            label(&self.tabs[self.active])
+            label(active),
+            if active.insert_mode { " [insert]" } else { "" }
         ));
         let list: Vec<serde_json::Value> = self
             .tabs
@@ -482,11 +513,35 @@ impl Browser {
                 _ => {}
             },
             UserEvent::Page { tab, msg } => {
-                // Background tabs don't get to drive the browser.
-                if self.index_of(tab) != Some(self.active) || msg.len() > MAX_IPC_LEN {
+                let Some(index) = self.index_of(tab) else {
+                    return true;
+                };
+                if msg.len() > MAX_IPC_LEN {
                     return true;
                 }
-                match serde_json::from_str::<PageCmd>(&msg) {
+                let cmd = serde_json::from_str::<PageCmd>(&msg);
+                if let Ok(PageCmd::Mode { mode }) = cmd {
+                    self.tabs[index].insert_mode = mode == Mode::Insert;
+                    self.refresh_chrome();
+                    return true;
+                }
+                // Background tabs don't get to drive the browser.
+                if index != self.active {
+                    return true;
+                }
+                let webview = &self.tabs[index].webview;
+                match cmd {
+                    Ok(PageCmd::Mode { .. }) => {}
+                    Ok(PageCmd::Back) => {
+                        let _ = webview.go_back();
+                    }
+                    Ok(PageCmd::Forward) => {
+                        let _ = webview.go_forward();
+                    }
+                    Ok(PageCmd::Reload) => {
+                        let _ = webview.reload();
+                    }
+                    Ok(PageCmd::YankUrl) => copy_to_clipboard(&self.active_url()),
                     Ok(PageCmd::OpenCmdline { new_tab, prefill }) => {
                         self.open_cmdline(new_tab, prefill)
                     }
