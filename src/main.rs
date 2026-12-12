@@ -454,7 +454,12 @@ impl Browser {
         let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window));
         let _ = self.cmdline.set_visible(true);
         let _ = self.cmdline.focus();
-        let js = format!("openCmd({})", serde_json::to_string(&text).unwrap());
+        let prompt = if new_tab { "tabOpen:" } else { "open:" };
+        let js = format!(
+            "openCmd({}, {})",
+            serde_json::to_string(prompt).unwrap(),
+            serde_json::to_string(&text).unwrap()
+        );
         let _ = self.cmdline.evaluate_script(&js);
     }
 

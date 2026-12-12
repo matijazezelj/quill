@@ -32,7 +32,7 @@ Normal mode is when focus isn't in a text field. Focusing a text field (by click
 | `r` | Reload |
 | `yy` | Copy the current URL |
 
-Command line: Enter opens, Esc closes. Input that is a URL, `host.tld[/...]` or `localhost[:port]` is opened (`https://` added when there's no scheme); anything else is a Google search.
+Command line: shows `open:` (current tab) or `tabOpen:` (new tab). Enter opens, Esc closes. Input that is a URL, `host.tld[/...]` or `localhost[:port]` is opened (`https://` added when there's no scheme); anything else is a Google search.
 
 Menu:
 
