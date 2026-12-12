@@ -1,0 +1,10 @@
+[package]
+name = "quill"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+directories = "=6.0.0"
+muda = "=0.22.2"
+tao = "=0.38.0"
+wry = "=0.58.2"
