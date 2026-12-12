@@ -11,14 +11,18 @@
     color: #9a9a9a; font: 12px -apple-system, sans-serif; border-right: 1px solid #333;
   }
   .tab.active { background: #3a3a3a; color: #ffffff; }
+  #status { flex: none; padding: 0 10px; line-height: 24px; color: #7fb4ff; font: 12px -apple-system, sans-serif; white-space: nowrap; }
+  #status:empty { display: none; }
 </style>
 </head>
 <body>
-<div id="tabs"></div>
+<div id="tabs" style="display:flex;height:100%"><div id="list" style="display:flex;flex:1;min-width:0"></div><div id="status"></div></div>
 <script>
-  const tabs = document.getElementById("tabs");
+  const tabs = document.getElementById("list");
+  const status = document.getElementById("status");
   const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
-  window.render = (list) => {
+  window.render = (list, statusText) => {
+    status.textContent = statusText;
     tabs.replaceChildren(...list.map((t, i) => {
       const el = document.createElement("div");
       el.className = t.active ? "tab active" : "tab";

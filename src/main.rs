@@ -1,9 +1,13 @@
 mod control;
+mod downloads;
 mod history;
 mod macos;
+mod session;
 
+use std::cell::RefCell;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use serde::Deserialize;
@@ -38,6 +42,8 @@ enum UserEvent {
     Control(control::Command, control::ReplySender),
     Quit,
     Committed { tab: u64, url: String },
+    DownloadStarted { url: String, path: PathBuf },
+    DownloadDone { url: String, ok: bool },
     Menu(MenuId),
     Page { tab: u64, msg: String },
     CmdLine(String),
@@ -169,11 +175,8 @@ fn resolve_input(text: &str) -> Option<String> {
     }
 }
 
-fn start_url() -> String {
-    std::env::args()
-        .nth(1)
-        .and_then(|arg| resolve_input(&arg))
-        .unwrap_or_else(|| START_URL.to_string())
+fn arg_url() -> Option<String> {
+    std::env::args().nth(1).and_then(|arg| resolve_input(&arg))
 }
 
 fn build_menu() -> Menu {
@@ -301,6 +304,10 @@ struct Tab {
     /// Loaded once the initial about:blank has committed, so the tab already has
     /// a document with inject.js while a slow or failing first load is pending.
     pending_url: Option<String>,
+    /// The initial about:blank has finished loading.
+    blank_ready: bool,
+    /// Restored but not yet shown: `pending_url` waits until the tab is activated.
+    lazy: bool,
     insert_mode: bool,
     /// History row of the current page, for filling in its title later.
     visit: Option<i64>,
@@ -318,10 +325,22 @@ struct Browser {
     /// Some(new_tab) while the command line is open.
     cmdline_target: Option<bool>,
     history: history::History,
+    session_path: PathBuf,
+    downloads_dir: PathBuf,
+    /// In-progress downloads: (source URL, destination).
+    downloads: Vec<(String, PathBuf)>,
+    /// Destinations still being written, shared with every tab's download handler.
+    in_flight: Rc<RefCell<Vec<PathBuf>>>,
+    download_status: String,
 }
 
 impl Browser {
-    fn new(window: Window, proxy: EventLoopProxy<UserEvent>, history: history::History) -> Self {
+    fn new(
+        window: Window,
+        proxy: EventLoopProxy<UserEvent>,
+        history: history::History,
+        session_path: PathBuf,
+    ) -> Self {
         let p = proxy.clone();
         let strip = build_ui_webview(
             &window,
@@ -355,18 +374,29 @@ impl Browser {
             cmdline,
             cmdline_target: None,
             history,
+            session_path,
+            downloads_dir: directories::UserDirs::new()
+                .and_then(|d| d.download_dir().map(Path::to_path_buf))
+                .expect("no Downloads folder"),
+            downloads: Vec::new(),
+            in_flight: Rc::default(),
+            download_status: String::new(),
         }
     }
 
     fn build_tab(&mut self, url: &str) -> Tab {
         let id = self.next_id;
         self.next_id += 1;
-        let (p1, p2, p3, p4) = (
+        let (p1, p2, p3, p4, p5, p6) = (
+            self.proxy.clone(),
+            self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
         );
+        let downloads_dir = self.downloads_dir.clone();
+        let in_flight = self.in_flight.clone();
         let config = macos::tab_configuration(DATA_STORE_ID, INJECT_JS, move |msg| {
             let _ = p1.send_event(UserEvent::Page { tab: id, msg });
         });
@@ -386,6 +416,24 @@ impl Browser {
                 let _ = p4.send_event(UserEvent::NewWindow { tab: id, url });
                 NewWindowResponse::Deny
             })
+            // wry picks ~/Downloads/<suggested name> and never overwrites.
+            .with_download_started_handler(move |url, path| {
+                if !downloads::is_safe_destination(path, &downloads_dir) {
+                    eprintln!("{APP_NAME}: refused download to {}", path.display());
+                    return false;
+                }
+                let mut taken = in_flight.borrow_mut();
+                *path = downloads::unique_destination(path, &taken);
+                taken.push(path.clone());
+                let _ = p5.send_event(UserEvent::DownloadStarted {
+                    url,
+                    path: path.clone(),
+                });
+                true
+            })
+            .with_download_completed_handler(move |url, _, ok| {
+                let _ = p6.send_event(UserEvent::DownloadDone { url, ok });
+            })
             .with_document_title_changed_handler(move |title| {
                 let _ = p2.send_event(UserEvent::Title { tab: id, title });
             })
@@ -403,6 +451,8 @@ impl Browser {
             title: String::new(),
             url: url.to_string(),
             pending_url: (url != START_URL).then(|| url.to_string()),
+            blank_ready: false,
+            lazy: false,
             insert_mode: false,
             visit: None,
         }
@@ -432,6 +482,15 @@ impl Browser {
             }
         }
         self.active = index;
+        let tab = &mut self.tabs[index];
+        if tab.lazy {
+            tab.lazy = false;
+            if tab.blank_ready
+                && let Some(url) = tab.pending_url.take()
+            {
+                let _ = tab.webview.load_url(&url);
+            }
+        }
         let tab = &self.tabs[index];
         let _ = tab.webview.set_visible(true);
         if self.cmdline_target.is_none() {
@@ -449,6 +508,7 @@ impl Browser {
             self.closed.remove(0);
         }
         if self.tabs.is_empty() {
+            session::save(&self.session_path, &session::Session::default());
             return false;
         }
         if index < self.active || self.active >= self.tabs.len() {
@@ -523,8 +583,58 @@ impl Browser {
             .enumerate()
             .map(|(i, t)| serde_json::json!({ "title": label(t), "active": i == self.active }))
             .collect();
-        let js = format!("render({})", serde_json::Value::Array(list));
+        let js = format!(
+            "render({}, {})",
+            serde_json::Value::Array(list),
+            serde_json::to_string(&self.download_status).unwrap()
+        );
         let _ = self.strip.evaluate_script(&js);
+        self.save_session();
+    }
+
+    fn save_session(&self) {
+        let session = session::Session {
+            active: self.active,
+            tabs: self
+                .tabs
+                .iter()
+                .map(|t| session::SavedTab {
+                    url: t.pending_url.clone().unwrap_or_else(|| t.url.clone()),
+                    title: t.title.clone(),
+                })
+                .collect(),
+        };
+        session::save(&self.session_path, &session);
+    }
+
+    /// Restored tabs other than the active one load only when first shown.
+    fn restore(&mut self, saved: session::Session) {
+        let active = saved.active.min(saved.tabs.len().saturating_sub(1));
+        for (i, saved_tab) in saved.tabs.into_iter().enumerate() {
+            let Some(url) = resolve_input(&saved_tab.url) else {
+                continue;
+            };
+            let mut tab = self.build_tab(&url);
+            tab.title = saved_tab.title;
+            tab.lazy = i != active;
+            self.tabs.push(tab);
+        }
+        if !self.tabs.is_empty() {
+            self.activate(active.min(self.tabs.len() - 1));
+        }
+    }
+
+    fn update_download_status(&mut self) {
+        if let Some((_, path)) = self.downloads.last() {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let more = self.downloads.len() - 1;
+            self.download_status = if more > 0 {
+                format!("↓ {name} (+{more})")
+            } else {
+                format!("↓ {name}")
+            };
+        }
+        self.refresh_chrome();
     }
 
     fn relayout(&self) {
@@ -584,10 +694,13 @@ impl Browser {
             },
             Command::CloseTab { tab } => match self.tab_by_id(tab) {
                 // Closing the last tab quits, after the response is written.
-                Ok(_) if self.tabs.len() == 1 => control::Reply {
-                    result: Ok(Value::Null),
-                    quit: true,
-                },
+                Ok(_) if self.tabs.len() == 1 => {
+                    session::save(&self.session_path, &session::Session::default());
+                    control::Reply {
+                        result: Ok(Value::Null),
+                        quit: true,
+                    }
+                }
                 Ok(i) => {
                     self.close_tab(i);
                     Reply::ok(Value::Null)
@@ -697,7 +810,8 @@ impl Browser {
                 _ => {}
             },
             UserEvent::Title { tab, title } => {
-                if let Some(i) = self.index_of(tab) {
+                // A lazy tab shows its saved title until it actually loads.
+                if let Some(i) = self.index_of(tab).filter(|&i| !self.tabs[i].lazy) {
                     // WebKit clears the title just before the next page commits;
                     // that blank belongs to no page, so keep it out of history.
                     if let Some(visit) = self.tabs[i].visit
@@ -725,6 +839,29 @@ impl Browser {
                 let _ = reply.send(self.control(cmd));
             }
             UserEvent::Quit => return false,
+            UserEvent::DownloadStarted { url, path } => {
+                self.downloads.push((url, path));
+                self.update_download_status();
+            }
+            UserEvent::DownloadDone { url, ok } => {
+                if let Some(i) = self.downloads.iter().position(|(u, _)| *u == url) {
+                    let (_, path) = self.downloads.remove(i);
+                    self.in_flight.borrow_mut().retain(|p| *p != path);
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    if ok {
+                        downloads::quarantine(&path);
+                        self.download_status = format!("✓ {name}");
+                    } else {
+                        eprintln!("{APP_NAME}: download failed: {url}");
+                        self.download_status = format!("✗ {name}");
+                    }
+                    if self.downloads.is_empty() {
+                        self.refresh_chrome();
+                    } else {
+                        self.update_download_status();
+                    }
+                }
+            }
             UserEvent::NewWindow { tab, url } => {
                 if self.index_of(tab) == Some(self.active)
                     && url.len() <= MAX_URL_LEN
@@ -736,7 +873,12 @@ impl Browser {
             UserEvent::Url { tab, url } => {
                 if let Some(i) = self.index_of(tab) {
                     let tab = &mut self.tabs[i];
-                    match tab.pending_url.take() {
+                    let first_load = !tab.blank_ready;
+                    tab.blank_ready = true;
+                    if tab.lazy {
+                        return true;
+                    }
+                    match tab.pending_url.take().filter(|_| first_load) {
                         Some(pending) => {
                             let _ = tab.webview.load_url(&pending);
                         }
@@ -790,8 +932,15 @@ fn main() {
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)
         .expect("cannot create window");
-    let mut browser = Browser::new(window, proxy, history);
-    browser.open_tab(&start_url());
+    let session_path = data_dir.join("session.json");
+    let saved = session::load(&session_path);
+    let mut browser = Browser::new(window, proxy, history, session_path);
+    browser.restore(saved);
+    match arg_url() {
+        Some(url) => browser.open_tab(&url),
+        None if browser.tabs.is_empty() => browser.open_tab(START_URL),
+        None => {}
+    }
     let mut browser = Some(browser);
 
     event_loop.run(move |event, _, control_flow| {

@@ -12,7 +12,7 @@ Requires macOS 14+ (named persistent WebKit data store).
 
 ## Data
 
-- `~/Library/Application Support/quill/` (mode `0700`): `history.db` and `ctl.sock`.
+- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `session.json` and `ctl.sock`.
 - Cookies, localStorage etc. live in a fixed-UUID WebKit data store that WebKit manages under `~/Library/WebKit/`. macOS doesn't let a WKWebView keep them in a custom folder.
 
 ## Keybindings
@@ -64,6 +64,14 @@ Clicking a tab in the strip switches to it.
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots are included.
 
 Links with `target=_blank` and `window.open()` open in a new tab.
+
+## Session
+
+Open tabs (URL and title) and the active tab are saved to `session.json` after every change, so a crash loses nothing, and restored on launch. Only the active tab loads at startup; the others load when you first switch to them. Closing the last tab clears the session; Cmd-Q keeps it. `quill <url>` restores the session and opens the URL in a new tab. Per-tab back/forward history is not restored.
+
+## Downloads
+
+Saved to `~/Downloads` without asking. An existing file is never overwritten (` (1)` is added), and the target must be a plain file directly inside `~/Downloads`. Finished files get the `com.apple.quarantine` flag so Gatekeeper checks them when opened. Progress and the last result (`↓`, `✓`, `✗`) show at the right of the tab strip.
 
 ## Control socket
 
