@@ -23,6 +23,14 @@ WebKit keeps the bundled app's cookies and site data in `~/Library/WebKit/dev.qu
 
 Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser entitlement on a Developer ID–signed build.
 
+## Releases
+
+Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml` runs `.github/workflows/release.yml`: it checks, builds and zips `quill.app` on GitHub's macOS runner, attests the zip's build provenance and publishes the release. To check that a download came from that workflow:
+
+    gh attestation verify quill-X.Y.Z-macos-arm64.zip -R matijazezelj/quill
+
+Release builds are signed ad hoc, not notarised (that needs a Developer ID), so Gatekeeper blocks the first launch: right-click the app and choose Open, or remove the quarantine flag with `xattr -dr com.apple.quarantine`.
+
 ## Data
 
 - `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `session.json`, `ctl.sock` and your optional `config.json` (see [Search](#search)).

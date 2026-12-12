@@ -1,0 +1,64 @@
+# Pushing a tag vX.Y.Z builds quill.app on GitHub's runner, attests the zip's build
+# provenance and publishes it as a release. Verify a download with:
+#   gh attestation verify quill-X.Y.Z-macos-arm64.zip -R matijazezelj/quill
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: macos-15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
+
+      - name: Check
+        run: |
+          rustup component add clippy rustfmt
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
+          cargo test --locked
+
+      - name: Build and zip
+        run: |
+          scripts/bundle.sh
+          ditto -c -k --keepParent target/release/quill.app "quill-${GITHUB_REF_NAME#v}-macos-arm64.zip"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: quill-*-macos-arm64.zip
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          lists=$(awk '$1 == "tag" {print $2}' blocklists.lock)
+          cat > notes.md <<NOTES
+          quill $version for Apple silicon, macOS 14 or later. See the [feature overview](https://matijazezelj.github.io/quill/) and the [README](https://github.com/$GITHUB_REPOSITORY#readme).
+
+          Built from \`$GITHUB_SHA\` by this repository's release workflow. Check that a download came from it:
+
+              gh attestation verify quill-$version-macos-arm64.zip -R $GITHUB_REPOSITORY
+
+          The block lists inside are pinned to ublock-webkit-filters \`$lists\` by the hashes in \`blocklists.lock\`.
+
+          The app is signed ad hoc, not notarised, so Gatekeeper blocks the first launch. Unzip it, move \`quill.app\` to Applications, then right-click it and choose Open, or run:
+
+              xattr -dr com.apple.quarantine /Applications/quill.app
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "quill-$version-macos-arm64.zip" --title "quill $version" --notes-file notes.md --verify-tag
