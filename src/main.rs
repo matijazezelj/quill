@@ -310,6 +310,29 @@ fn copy_to_clipboard(text: &str) {
     }
 }
 
+/// What pages may load, per target. User-entered and external URLs go through
+/// `is_allowed_url` instead and never get blob: or data:.
+fn navigation_verdict(url: &str, target: macos::Target) -> macos::Verdict {
+    use macos::{Target, Verdict};
+    let lower = url.to_ascii_lowercase();
+    let web = lower.starts_with("http://") || lower.starts_with("https://");
+    let (blob, data) = (lower.starts_with("blob:"), lower.starts_with("data:"));
+    let allowed = match target {
+        Target::MainFrame | Target::NewWindow if blob => return Verdict::DownloadOnly,
+        Target::MainFrame | Target::NewWindow => web || lower == "about:blank",
+        Target::Subframe => {
+            web || blob || data || lower == "about:blank" || lower == "about:srcdoc"
+        }
+        Target::Download => web || blob || data,
+    };
+    if allowed {
+        Verdict::Allow
+    } else {
+        eprintln!("{APP_NAME}: refused navigation to {url} ({target:?})");
+        Verdict::Refuse
+    }
+}
+
 fn allow_navigation(url: &str) -> bool {
     let ok = is_allowed_url(url);
     if !ok {
@@ -339,6 +362,8 @@ fn build_ui_webview(
 struct Tab {
     id: u64,
     webview: WebView,
+    /// Declared after `webview` so it's dropped after it.
+    _nav_guard: macos::NavGuard,
     content: macos::ContentController,
     title: String,
     url: String,
@@ -480,6 +505,7 @@ impl Browser {
                 eprintln!("{APP_NAME}: denied permission request: {kind:?}");
                 PermissionResponse::Deny
             })
+            // Only a fallback: the navigation guard decides first.
             .with_navigation_handler(|url| allow_navigation(&url))
             // target=_blank and window.open become a new tab in this window.
             .with_new_window_req_handler(move |url, _| {
@@ -516,10 +542,12 @@ impl Browser {
             })
             .build_as_child(&self.window)
             .expect("cannot create webview");
+        let nav_guard = macos::guard_navigation(&webview.webview(), navigation_verdict);
         macos::set_rule_lists(&content, &self.rule_lists);
         Tab {
             id,
             webview,
+            _nav_guard: nav_guard,
             content,
             title: String::new(),
             url: url.to_string(),
@@ -1214,8 +1242,66 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_input;
+    use super::{navigation_verdict, resolve_input};
     use crate::config::{Search, tests::example};
+    use crate::macos::{Target, Verdict};
+
+    #[test]
+    fn navigation_policy() {
+        let v = navigation_verdict;
+        let (main, sub, new, dl) = (
+            Target::MainFrame,
+            Target::Subframe,
+            Target::NewWindow,
+            Target::Download,
+        );
+        for t in [main, sub, new, dl] {
+            assert_eq!(v("https://a.b/", t), Verdict::Allow);
+            assert_eq!(v("HTTP://a.b/", t), Verdict::Allow);
+            for url in [
+                "javascript:alert(1)",
+                "file:///etc/passwd",
+                "quill://x",
+                "about:config",
+            ] {
+                assert_eq!(v(url, t), Verdict::Refuse, "{url} {t:?}");
+            }
+        }
+        assert_eq!(v("about:blank", main), Verdict::Allow);
+        assert_eq!(v("about:blank", sub), Verdict::Allow);
+        assert_eq!(v("about:srcdoc", main), Verdict::Refuse);
+        assert_eq!(v("about:srcdoc", new), Verdict::Refuse);
+        assert_eq!(v("about:srcdoc", sub), Verdict::Allow);
+        assert_eq!(v("about:srcdoc", dl), Verdict::Refuse);
+        let blob = "blob:https://a.b/0d95-7b71";
+        assert_eq!(v(blob, main), Verdict::DownloadOnly);
+        assert_eq!(v(blob, new), Verdict::DownloadOnly);
+        assert_eq!(v(blob, sub), Verdict::Allow);
+        assert_eq!(v(blob, dl), Verdict::Allow);
+        let data = "DATA:text/html,<h1>x";
+        assert_eq!(v(data, main), Verdict::Refuse);
+        assert_eq!(v(data, new), Verdict::Refuse);
+        assert_eq!(v(data, sub), Verdict::Allow);
+        assert_eq!(v(data, dl), Verdict::Allow);
+    }
+
+    #[test]
+    fn input_never_opens_blob_or_data() {
+        for text in [
+            "data:text/html,<h1>x",
+            "blob:https://a.b/0d95-7b71",
+            "javascript:alert(1)",
+        ] {
+            let url = resolve_input(text, &Search::default());
+            assert!(
+                url.as_deref()
+                    .is_none_or(|u| u.starts_with("https://duckduckgo.com/?q=")),
+                "{text} -> {url:?}"
+            );
+        }
+        assert_eq!(resolve_input("blob://a.b/x", &Search::default()), None);
+        assert_eq!(resolve_input("data://x", &Search::default()), None);
+    }
 
     #[test]
     fn input_rule() {

@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>quill blob/data test</title>
+<!--
+  Serve with: python3 -m http.server --bind 127.0.0.1 8771 --directory tests/manual
+  Open http://127.0.0.1:8771/blob-data.html. Everything runs on load, no clicks needed.
+  Expect in ~/Downloads: quill-test-blob.csv, quill-test-canvas.png, quill-test-data.txt
+  Expect frames 1-3 to show green text. Frame 4 shows red text: WebKit runs javascript: URLs
+  as the page's own script without asking the navigation delegate, so quill can't refuse them.
+  ?top=blob and ?top=data try to navigate this page itself; quill refuses both and logs it.
+  ?top=octet navigates to a blob WebKit can't show: it becomes a download named "Unknown".
+  /quill-test.bin checks that an ordinary http download still works.
+-->
+<style>
+  iframe { width: 300px; height: 40px; border: 1px solid #999; display: block; margin: 4px 0; }
+</style>
+<h1>blob / data / srcdoc</h1>
+<p>1 srcdoc</p>
+<iframe srcdoc="<p style='color:green'>srcdoc ok</p>"></iframe>
+<p>2 blob:</p>
+<iframe id="blobframe"></iframe>
+<p>3 data:</p>
+<iframe src="data:text/html,<p style='color:green'>data ok</p>"></iframe>
+<p>4 javascript: (runs; WebKit never asks)</p>
+<iframe src="javascript:'<p style=color:red>javascript ran</p>'"></iframe>
+<canvas id="c" width="64" height="64"></canvas>
+<script>
+  const html = new Blob(["<p style='color:green'>blob ok</p>"], { type: "text/html" });
+  document.getElementById("blobframe").src = URL.createObjectURL(html);
+
+  function save(href, name) {
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  const which = new URLSearchParams(location.search).get("top");
+  if (which === "blob") {
+    location.href = URL.createObjectURL(new Blob(["<h1>top blob</h1>"], { type: "text/html" }));
+  } else if (which === "data") {
+    location.href = "data:text/html,<h1>top data</h1>";
+  } else if (which === "js") {
+    location.href = "javascript:document.body.innerHTML='<h1>javascript ran</h1>'";
+  } else if (which === "octet") {
+    // A main-frame blob that WebKit can't show, so it becomes a download.
+    location.href = URL.createObjectURL(new Blob(["a,b\n1,2\n"], { type: "application/octet-stream" }));
+  } else {
+    setTimeout(() => save(URL.createObjectURL(new Blob(["a,b\n1,2\n"], { type: "text/csv" })), "quill-test-blob.csv"), 300);
+    const c = document.getElementById("c").getContext("2d");
+    c.fillStyle = "teal";
+    c.fillRect(8, 8, 48, 48);
+    setTimeout(() => save(document.getElementById("c").toDataURL("image/png"), "quill-test-canvas.png"), 900);
+    setTimeout(() => save("data:text/plain,hello", "quill-test-data.txt"), 1500);
+  }
+</script>

@@ -2,10 +2,17 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The destination must be a plain file name directly inside the downloads
-/// folder; a server-chosen name must not steer the file anywhere else.
+/// The destination must be a plain, visible file name directly inside the
+/// downloads folder; a page- or server-chosen name must not steer the file
+/// anywhere else or hide it, and a NUL never belongs in a file name.
 pub fn is_safe_destination(path: &Path, downloads: &Path) -> bool {
-    let plain_name = matches!(path.components().next_back(), Some(Component::Normal(_)));
+    let plain_name = match path.components().next_back() {
+        Some(Component::Normal(name)) => {
+            let name = name.as_encoded_bytes();
+            !name.starts_with(b".") && !name.contains(&0)
+        }
+        _ => false,
+    };
     plain_name && path.parent() == Some(downloads)
 }
 
@@ -82,5 +89,23 @@ mod tests {
         ));
         assert!(!is_safe_destination(Path::new("/etc/passwd"), dl));
         assert!(!is_safe_destination(Path::new("/Users/me/Downloads"), dl));
+    }
+
+    /// wry pushes the page's suggested name onto the downloads folder.
+    #[test]
+    fn suggested_names_stay_in_downloads() {
+        let dl = Path::new("/Users/me/Downloads");
+        let dest = |name: &str| dl.join(name);
+        assert!(is_safe_destination(&dest("export.csv"), dl));
+        assert!(!is_safe_destination(&dest("../escape.csv"), dl));
+        assert!(!is_safe_destination(&dest("a/../../escape.csv"), dl));
+        assert!(!is_safe_destination(&dest(".."), dl));
+        assert!(!is_safe_destination(&dest("/etc/passwd"), dl));
+        assert!(!is_safe_destination(
+            &dest("/Users/me/Downloads/a.csv/.."),
+            dl
+        ));
+        assert!(!is_safe_destination(&dest(".zshrc"), dl));
+        assert!(!is_safe_destination(&dest("a\0b.csv"), dl));
     }
 }

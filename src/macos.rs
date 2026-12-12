@@ -4,20 +4,24 @@
 //! exists only in that world, so scripts on the page can neither call it nor
 //! see or tamper with inject.js.
 //!
+//! A navigation guard in front of wry's delegate applies quill's per-frame
+//! URL policy, which wry's URL-only handler can't express.
+//!
 //! Content blocking uses WebKit's compiled rule lists, kept in WebKit's own
 //! store so a list is only compiled again when it changes.
 
 use std::rc::Rc;
 
-use block2::RcBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{DeclaredClass, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{MainThreadMarker, NSArray, NSError, NSObjectProtocol, NSString, NSUUID};
 use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKScriptMessage,
-    WKScriptMessageHandler, WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+    WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler, WKUserContentController,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 const WORLD_NAME: &str = "quill";
@@ -55,6 +59,160 @@ define_class!(
         }
     }
 );
+
+/// Where a navigation would load.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target {
+    MainFrame,
+    Subframe,
+    NewWindow,
+    Download,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    Allow,
+    Refuse,
+    /// Allowed only if WebKit can't show the response, so it becomes a download.
+    DownloadOnly,
+}
+
+type Policy = Box<dyn Fn(&str, Target) -> Verdict>;
+
+struct GuardIvars {
+    wry: Retained<ProtocolObject<dyn WKNavigationDelegate>>,
+    policy: Policy,
+}
+
+// wry's navigation handler only gets the URL, not the frame or whether it's a
+// download. This sits in front of wry's delegate: it decides navigation
+// actions and main-frame responses itself and hands everything else to wry.
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = GuardIvars]
+    struct NavigationGuard;
+
+    impl NavigationGuard {
+        // WebKit asks once, when the delegate is set, which methods exist.
+        #[unsafe(method(respondsToSelector:))]
+        fn responds_to_selector(&self, sel: Sel) -> bool {
+            // SAFETY: plain NSObject respondsToSelector: on ourselves.
+            let ours: bool = unsafe { msg_send![super(self), respondsToSelector: sel] };
+            ours || self.ivars().wry.respondsToSelector(sel)
+        }
+
+        #[unsafe(method(forwardingTargetForSelector:))]
+        fn forwarding_target(&self, _sel: Sel) -> *mut AnyObject {
+            // Only reached for selectors we don't implement; ivars keep wry's delegate alive.
+            Retained::as_ptr(&self.ivars().wry) as *mut AnyObject
+        }
+    }
+
+    unsafe impl NSObjectProtocol for NavigationGuard {}
+
+    unsafe impl WKNavigationDelegate for NavigationGuard {
+        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        fn decide_action(
+            &self,
+            web_view: &WKWebView,
+            action: &WKNavigationAction,
+            handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+        ) {
+            // SAFETY: WebKit calls this on the main thread with a live action;
+            // these are plain getters. shouldPerformDownload needs macOS 11.3,
+            // older than dataStoreForIdentifier (macOS 14), which quill needs anyway.
+            let (url, target) = unsafe {
+                let url = action.request().URL().and_then(|u| u.absoluteString());
+                let target = if action.shouldPerformDownload() {
+                    Target::Download
+                } else {
+                    match action.targetFrame() {
+                        None => Target::NewWindow,
+                        Some(frame) if frame.isMainFrame() => Target::MainFrame,
+                        Some(_) => Target::Subframe,
+                    }
+                };
+                (url, target)
+            };
+            let verdict = url.map_or(Verdict::Refuse, |url| {
+                (self.ivars().policy)(&url.to_string(), target)
+            });
+            match (verdict, target) {
+                (Verdict::Refuse, _) => handler.call((WKNavigationActionPolicy::Cancel,)),
+                // wry starts the download; quill's download handler checks where it goes.
+                // SAFETY: forwarding WebKit's own live arguments to wry's delegate,
+                // which calls the handler exactly once.
+                (_, Target::Download) => unsafe {
+                    self.ivars()
+                        .wry
+                        .webView_decidePolicyForNavigationAction_decisionHandler(
+                            web_view, action, handler,
+                        )
+                },
+                _ => handler.call((WKNavigationActionPolicy::Allow,)),
+            }
+        }
+
+        #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+        fn decide_response(
+            &self,
+            web_view: &WKWebView,
+            response: &WKNavigationResponse,
+            handler: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
+        ) {
+            // SAFETY: as above, plain getters on a live response.
+            let shown_in_main_frame = unsafe {
+                if response.isForMainFrame() && response.canShowMIMEType() {
+                    response.response().URL().and_then(|u| u.absoluteString())
+                } else {
+                    None
+                }
+            };
+            if let Some(url) = shown_in_main_frame {
+                let url = url.to_string();
+                if (self.ivars().policy)(&url, Target::MainFrame) == Verdict::DownloadOnly {
+                    eprintln!("quill: refused showing {url} in the main frame");
+                    handler.call((WKNavigationResponsePolicy::Cancel,));
+                    return;
+                }
+            }
+            // SAFETY: as above; wry downloads what WebKit can't show.
+            unsafe {
+                self.ivars()
+                    .wry
+                    .webView_decidePolicyForNavigationResponse_decisionHandler(
+                        web_view, response, handler,
+                    )
+            }
+        }
+    }
+);
+
+/// Must outlive its web view, which only holds it weakly.
+pub type NavGuard = Retained<NSObject>;
+
+/// Puts `policy` in front of the navigation delegate wry gave `web_view`.
+pub fn guard_navigation(
+    web_view: &WKWebView,
+    policy: impl Fn(&str, Target) -> Verdict + 'static,
+) -> NavGuard {
+    let mtm = MainThreadMarker::new().expect("navigation guard off the main thread");
+    // SAFETY: on the main thread with a live web view; wry sets its delegate
+    // once, while building, and never again, so it can't replace ours later.
+    unsafe {
+        let wry = web_view
+            .navigationDelegate()
+            .expect("wry set no navigation delegate");
+        let guard = mtm.alloc::<NavigationGuard>().set_ivars(GuardIvars {
+            wry,
+            policy: Box::new(policy),
+        });
+        let guard: Retained<NavigationGuard> = msg_send![super(guard), init];
+        web_view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*guard)));
+        guard.into_super()
+    }
+}
 
 pub type RuleList = Retained<WKContentRuleList>;
 pub type ContentController = Retained<WKUserContentController>;

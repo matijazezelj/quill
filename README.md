@@ -110,7 +110,7 @@ Open tabs (URL and title) and the active tab are saved to `session.json` after e
 
 ## Downloads
 
-Saved to `~/Downloads` without asking. An existing file is never overwritten (` (1)` is added), and the target must be a plain file directly inside `~/Downloads`. Finished files get the `com.apple.quarantine` flag so Gatekeeper checks them when opened. Progress and the last result (`↓`, `✓`, `✗`) show at the right of the tab strip.
+Saved to `~/Downloads` without asking, including files a page makes itself (`blob:` and `data:` links, e.g. "export CSV" or a saved canvas). An existing file is never overwritten (` (1)` is added), and the target must be a plain, visible file directly inside `~/Downloads`: a suggested name with `..`, a path, a leading dot or a NUL is refused. Finished files get the `com.apple.quarantine` flag so Gatekeeper checks them when opened. Progress and the last result (`↓`, `✓`, `✗`) show at the right of the tab strip.
 
 ## Content blocking
 
@@ -179,7 +179,19 @@ npm run lint
 - Page JavaScript can't reach quill's bridge. `assets/inject.js` runs in an isolated WebKit content world (`quill`), and its message handler is registered only in that world, so page scripts can't see or call it, and can't see or change inject.js. Tabs have no `window.ipc`. Messages are accepted only from the main frame. inject.js runs only there too; it reads same-origin frames' DOM from the main frame (for hints) and adds its key listeners to a same-origin frame when focus enters it, still in the isolated world. Synthetic key events dispatched by the page are ignored (`isTrusted`). The `unsafe` code for this lives in `src/macos.rs`.
 - Rust still treats every message from a page as untrusted: commands are checked against an allowlist (serde enums), lengths are capped, URLs must be `http(s)` or `about:blank`, and commands from background tabs are ignored.
 
-- Only `http`, `https` and `about:blank` navigations are allowed, in every frame; refusals are logged to stderr.
+- What a page may load depends on where it loads (refusals are logged to stderr with the target):
+
+  | Scheme | Main frame / new window | Subframe | Download |
+  |---|---|---|---|
+  | `http`, `https` | allow | allow | allow |
+  | `about:blank` | allow | allow | refuse |
+  | `about:srcdoc` | refuse | allow | refuse |
+  | `blob:` | only if it becomes a download | allow | allow |
+  | `data:` | refuse | allow | allow |
+  | anything else | refuse | refuse | refuse |
+
+  The command line, the control socket, URLs opened by macOS, hints, new windows and the restored session accept only `http(s)` and `about:blank`. wry's navigation handler only sees the URL, so `src/macos.rs` puts a small delegate in front of wry's that also knows the frame and whether it's a download, and passes everything else on to wry.
+- `javascript:` URLs (in a link, an iframe `src` or `location`) are run by WebKit as the page's own script without asking the navigation delegate, so quill can't refuse them there; they're refused everywhere a URL is typed or passed in.
 - Camera and microphone requests are denied.
 - Web inspector is on in debug builds only.
 
