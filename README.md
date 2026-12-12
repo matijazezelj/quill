@@ -17,12 +17,29 @@ Requires macOS 14+ (named persistent WebKit data store).
 
 ## Keybindings
 
+Normal mode (focus not in a text field):
+
 | Key | Action |
 |---|---|
+| `o` / `O` | Command line: open in current tab / new tab |
+| `go` | Command line prefilled with the current URL |
+| `J` / `K`, `gt` | Next / previous tab, next tab |
+| `x` / `X` | Close tab / reopen last closed (last 10 kept) |
+
+Command line: Enter opens, Esc closes. Input that is a URL, `host.tld[/...]` or `localhost[:port]` is opened (`https://` added when there's no scheme); anything else is a Google search.
+
+Menu:
+
+| Key | Action |
+|---|---|
+| Cmd-T | Command line, new tab |
+| Cmd-L | Command line prefilled with the current URL |
+| Cmd-W | Close tab (quits on the last one) |
 | Cmd-Q | Quit |
-| Cmd-W | Close tab (quits while there is only one) |
 | Cmd-C / V / X / A, Cmd-Z | Edit |
 | Ctrl-Cmd-F | Fullscreen |
+
+Clicking a tab in the strip switches to it.
 
 ## Security
 

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; cursor: default; user-select: none; }
+  #tabs { display: flex; height: 100%; }
+  .tab {
+    flex: 1 1 0; min-width: 0; padding: 0 8px; line-height: 24px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: #9a9a9a; font: 12px -apple-system, sans-serif; border-right: 1px solid #333;
+  }
+  .tab.active { background: #3a3a3a; color: #ffffff; }
+</style>
+</head>
+<body>
+<div id="tabs"></div>
+<script>
+  const tabs = document.getElementById("tabs");
+  const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
+  window.render = (list) => {
+    tabs.replaceChildren(...list.map((t, i) => {
+      const el = document.createElement("div");
+      el.className = t.active ? "tab active" : "tab";
+      el.textContent = `${i + 1}: ${t.title}`;
+      el.addEventListener("mousedown", () => send({ cmd: "focus", index: i }));
+      return el;
+    }));
+  };
+  send({ cmd: "ready" });
+</script>
+</body>
+</html>

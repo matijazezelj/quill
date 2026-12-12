@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; }
+  input {
+    box-sizing: border-box; width: 100%; height: 100%; border: 0; outline: 0;
+    padding: 0 10px; background: #1e1e1e; color: #e6e6e6;
+    font: 14px ui-monospace, Menlo, monospace;
+  }
+</style>
+</head>
+<body>
+<input id="q" spellcheck="false" autocomplete="off" autocapitalize="off">
+<script>
+  const q = document.getElementById("q");
+  const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
+  window.openCmd = (text) => {
+    q.value = text;
+    q.focus();
+    q.setSelectionRange(text.length, text.length);
+  };
+  q.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") send({ cmd: "submit", text: q.value });
+    else if (e.key === "Escape") send({ cmd: "cancel" });
+  });
+</script>
+</body>
+</html>
