@@ -5,28 +5,48 @@
   const scrollTo = (y) => () => window.scrollTo({ top: y(), behavior: "instant" });
   const halfPage = () => window.innerHeight / 2;
 
-  // A string value is a command for Rust; a function runs in the page.
+  const openCmd = { cmd: "open_cmdline", new_tab: false, prefill: false };
+  const tabOpenCmd = { cmd: "open_cmdline", new_tab: true, prefill: false };
+  const editUrlCmd = { cmd: "open_cmdline", new_tab: false, prefill: true };
+  const hint = (background) => () => startHints(background);
+
+  // key sequence -> [description, action]. An object action is a command for
+  // Rust; a function runs in the page. " " is the leader (Space).
   const bindings = {
-    o: { cmd: "open_cmdline", new_tab: false, prefill: false },
-    O: { cmd: "open_cmdline", new_tab: true, prefill: false },
-    go: { cmd: "open_cmdline", new_tab: false, prefill: true },
-    J: { cmd: "next_tab" },
-    K: { cmd: "prev_tab" },
-    gt: { cmd: "next_tab" },
-    x: { cmd: "close_tab" },
-    X: { cmd: "reopen_tab" },
-    H: { cmd: "back" },
-    L: { cmd: "forward" },
-    r: { cmd: "reload" },
-    yy: { cmd: "yank_url" },
-    j: scroll(() => 60),
-    k: scroll(() => -60),
-    d: scroll(halfPage),
-    u: scroll(() => -halfPage()),
-    gg: scrollTo(() => 0),
-    G: scrollTo(() => document.documentElement.scrollHeight),
-    f: () => startHints(false),
-    F: () => startHints(true),
+    o: ["open", openCmd],
+    O: ["tab open", tabOpenCmd],
+    go: ["edit URL", editUrlCmd],
+    J: ["next tab", { cmd: "next_tab" }],
+    K: ["previous tab", { cmd: "prev_tab" }],
+    gt: ["next tab", { cmd: "next_tab" }],
+    x: ["close tab", { cmd: "close_tab" }],
+    X: ["reopen closed tab", { cmd: "reopen_tab" }],
+    H: ["back", { cmd: "back" }],
+    L: ["forward", { cmd: "forward" }],
+    r: ["reload", { cmd: "reload" }],
+    yy: ["copy URL", { cmd: "yank_url" }],
+    j: ["scroll down", scroll(() => 60)],
+    k: ["scroll up", scroll(() => -60)],
+    d: ["half page down", scroll(halfPage)],
+    u: ["half page up", scroll(() => -halfPage())],
+    gg: ["top", scrollTo(() => 0)],
+    G: ["bottom", scrollTo(() => document.documentElement.scrollHeight)],
+    f: ["hint: click", hint(false)],
+    F: ["hint: background tab", hint(true)],
+
+    " o": ["open", openCmd],
+    " O": ["tab open", tabOpenCmd],
+    " e": ["edit URL", editUrlCmd],
+    " t": ["next tab", { cmd: "next_tab" }],
+    " T": ["previous tab", { cmd: "prev_tab" }],
+    " x": ["close tab", { cmd: "close_tab" }],
+    " u": ["reopen closed tab", { cmd: "reopen_tab" }],
+    " h": ["back", { cmd: "back" }],
+    " l": ["forward", { cmd: "forward" }],
+    " r": ["reload", { cmd: "reload" }],
+    " y": ["copy URL", { cmd: "yank_url" }],
+    " f": ["hint: click", hint(false)],
+    " F": ["hint: background tab", hint(true)],
   };
 
   const NON_TEXT_INPUTS = new Set([
@@ -194,10 +214,60 @@
   window.addEventListener("scroll", stopHints);
   window.addEventListener("resize", stopHints);
 
+  // ---- Key popup (which-key) ----
+
+  const POPUP_DELAY_MS = 500;
+  let popup = null;
+
+  const keyName = (key) => (key === " " ? "SPC" : key);
+
+  const hidePopup = () => {
+    if (popup) popup.remove();
+    popup = null;
+  };
+
+  const showPopup = (prefix) => {
+    hidePopup();
+    const next = Object.entries(bindings).filter(([k]) => k.length > prefix.length && k.startsWith(prefix));
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;";
+    const shadow = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = `
+      .box { background: #1e1e1e; color: #e6e6e6; border: 1px solid #444; border-radius: 6px;
+        padding: 8px 12px; font: 13px/20px ui-monospace, Menlo, monospace;
+        box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+      .title { color: #9a9a9a; margin-bottom: 4px; }
+      .key { color: #7fb4ff; display: inline-block; min-width: 3ch; }`;
+    const box = document.createElement("div");
+    box.className = "box";
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = keyName(prefix);
+    box.appendChild(title);
+    for (const [keys, [desc]] of next) {
+      const row = document.createElement("div");
+      const key = document.createElement("span");
+      key.className = "key";
+      key.textContent = keyName(keys.slice(prefix.length, prefix.length + 1));
+      row.append(key, ` ${desc}`);
+      box.appendChild(row);
+    }
+    shadow.append(style, box);
+    document.documentElement.appendChild(host);
+    popup = host;
+  };
+
   // ---- Keys ----
 
   let pending = "";
   let timer = null;
+
+  const resetPending = () => {
+    clearTimeout(timer);
+    pending = "";
+    hidePopup();
+  };
 
   window.addEventListener(
     "keydown",
@@ -205,6 +275,7 @@
       if (hints) return hintKey(e);
       const active = deepActiveElement();
       if (isEditable(active)) {
+        resetPending();
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -218,25 +289,30 @@
       setMode("normal");
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       if (e.key.length !== 1) {
-        if (e.key === "Escape") pending = "";
+        if (e.key === "Escape" && pending) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          resetPending();
+        }
         return;
       }
-      clearTimeout(timer);
       const seq = pending + e.key;
-      pending = "";
+      resetPending();
       const isPrefix = Object.keys(bindings).some((k) => k.length > seq.length && k.startsWith(seq));
-      const action = bindings[seq];
-      if (!action && !isPrefix) return;
+      const binding = bindings[seq];
+      if (!binding && !isPrefix) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (typeof action === "function") {
-        action();
-      } else if (action) {
-        send(action);
-      } else {
-        pending = seq;
-        timer = setTimeout(() => (pending = ""), 1000);
+      if (binding) {
+        const action = binding[1];
+        if (typeof action === "function") action();
+        else send(action);
+        return;
       }
+      // The popup stays open until the next key; the leader shows it at once.
+      pending = seq;
+      if (seq === " ") showPopup(seq);
+      else timer = setTimeout(() => showPopup(seq), POPUP_DELAY_MS);
     },
     true,
   );

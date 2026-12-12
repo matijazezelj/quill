@@ -33,6 +33,19 @@ Normal mode is when focus isn't in a text field. Focusing a text field (by click
 | `yy` | Copy the current URL |
 | `f` / `F` | Hints: click / open link in a background tab |
 
+Space is the leader: it opens a popup listing its keys. Pausing half a second after `g` shows the `g` keys the same way. Esc closes the popup.
+
+| Leader | Action |
+|---|---|
+| `SPC o` / `SPC O` | Open / tab open |
+| `SPC e` | Edit URL |
+| `SPC t` / `SPC T` | Next / previous tab |
+| `SPC x` / `SPC u` | Close tab / reopen closed tab |
+| `SPC h` / `SPC l` | Back / forward |
+| `SPC r` | Reload |
+| `SPC y` | Copy URL |
+| `SPC f` / `SPC F` | Hints: click / background tab |
+
 Command line: shows `open:` (current tab) or `tabOpen:` (new tab). Enter opens, Esc closes. Input that is a URL, `host.tld[/...]` or `localhost[:port]` is opened (`https://` added when there's no scheme); anything else is a Google search.
 
 Menu:
