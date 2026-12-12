@@ -495,6 +495,22 @@ impl Browser {
         self.activate(index);
     }
 
+    /// Opens a URL handed over by macOS. A blank tab that was never navigated is reused,
+    /// so a cold launch with a URL doesn't leave an empty start tab behind.
+    fn open_external(&mut self, url: &str) {
+        let tab = &mut self.tabs[self.active];
+        if tab.url == START_URL && tab.pending_url.is_none() && !tab.lazy {
+            if tab.blank_ready {
+                let _ = tab.webview.load_url(url);
+            } else {
+                tab.pending_url = Some(url.to_string());
+            }
+        } else {
+            self.open_tab(url);
+        }
+        self.window.set_focus();
+    }
+
     fn open_background_tab(&mut self, url: &str) {
         let tab = self.build_tab(url);
         self.tabs.insert(self.active + 1, tab);
@@ -1002,6 +1018,16 @@ fn main() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => false,
+            Event::Opened { urls } => {
+                for url in urls {
+                    if matches!(url.scheme(), "http" | "https") {
+                        b.open_external(url.as_str());
+                    } else {
+                        eprintln!("{APP_NAME}: refused URL {url}");
+                    }
+                }
+                true
+            }
             Event::UserEvent(event) => b.handle(event),
             _ => true,
         };

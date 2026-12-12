@@ -10,6 +10,17 @@ A minimal, keyboard-driven browser for macOS (Apple Silicon), built on wry/tao (
 
 Requires macOS 14+ (named persistent WebKit data store).
 
+## App bundle
+
+    scripts/bundle.sh            # builds target/release/quill.app
+    scripts/bundle.sh install    # also installs it to ~/Applications
+
+The app has the bundle ID `dev.quill.browser`, is signed ad hoc and registers for http and https, so it can be set as the default browser (System Settings → Desktop & Dock → Default web browser). URLs handed over by macOS (links in other apps, `open -a quill https://…`) open in a new tab at the front, reusing a blank start tab. Other schemes are refused.
+
+WebKit keeps the bundled app's cookies and site data in `~/Library/WebKit/dev.quill.browser/`, while the bare binary (`cargo run`) uses `~/Library/WebKit/quill/`. On its first install the script copies the binary's store into the app's folder (only if that folder doesn't exist yet), so logins carry over once; after that the two are separate. History, session and the control socket are shared, so only one of them can run at a time.
+
+Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser entitlement on a Developer ID–signed build.
+
 ## Data
 
 - `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `session.json` and `ctl.sock`.
