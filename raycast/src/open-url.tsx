@@ -1,5 +1,5 @@
 import { Action, ActionPanel, closeMainWindow, Form, LaunchProps, showToast, Toast } from "@raycast/api";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { openAndFocus } from "./quill";
 
 type Values = { url: string; newTab: boolean };
@@ -24,8 +24,12 @@ async function open(url: string, newTab: boolean) {
 export default function Command(props: LaunchProps<{ arguments: Arguments.OpenUrl }>) {
   const fromArgument = props.arguments.url?.trim() ?? "";
 
+  // React may run effects twice (development mode); open the URL only once.
+  const opened = useRef(false);
   useEffect(() => {
-    if (fromArgument) open(fromArgument, true);
+    if (!fromArgument || opened.current) return;
+    opened.current = true;
+    open(fromArgument, true);
   }, []);
 
   if (fromArgument) return <Form isLoading />;
