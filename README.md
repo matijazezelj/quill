@@ -2,6 +2,8 @@
 
 A minimal, keyboard-driven browser for macOS (Apple Silicon), built on wry/tao (WKWebView).
 
+Feature overview: https://matijazezelj.github.io/quill/
+
 ## Build and run
 
     cargo build
