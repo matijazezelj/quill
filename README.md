@@ -25,7 +25,7 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
 ## Data
 
-- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `session.json` and `ctl.sock`.
+- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `session.json`, `ctl.sock` and your optional `config.json` (see [Search](#search)).
 - Cookies, localStorage etc. live in a fixed-UUID WebKit data store that WebKit manages under `~/Library/WebKit/`. macOS doesn't let a WKWebView keep them in a custom folder.
 
 ## Keybindings
@@ -60,7 +60,7 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 | `SPC b` | Turn content blocking off / on for this site |
 | `SPC f` / `SPC F` | Hints: click / background tab |
 
-Command line: shows `open:` (current tab) or `tabOpen:` (new tab). Enter opens, Esc closes. Input that is a URL, `host.tld[/...]` or `localhost[:port]` is opened (`https://` added when there's no scheme); anything else is a Google search.
+Command line: shows `open:` (current tab) or `tabOpen:` (new tab), and the engine a keyword search will use as you type (`open [gh]:`). Enter opens, Esc closes. What the input opens is described under [Search](#search).
 
 Menu:
 
@@ -78,6 +78,31 @@ Clicking a tab in the strip switches to it.
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots are included.
 
 Links with `target=_blank` and `window.open()` open in a new tab.
+
+## Search
+
+The command line, the control socket's `open` (and so Raycast's Open URL) and `quill <arg>` all turn input into a URL the same way, in this order:
+
+1. If the input has more than one word and the first word is exactly (case-sensitive) an engine key, the rest is searched with that engine: `gh tokio UnixListener`. A key on its own (`gh`) is not a keyword search.
+2. Otherwise a URL with a scheme, or a single word that is `host.tld[/...]`, `localhost[:port]` or an IPv4 address, is opened (`https://` added when there's no scheme). Only http(s) and `about:blank` are allowed; `file:`, `javascript://` etc. are refused, and `javascript:alert(1)` (no `//`) is searched as text.
+3. Anything else is searched with the default engine, DuckDuckGo unless configured.
+
+Engines are set in `~/Library/Application Support/quill/config.json`, read once at startup (restart quill after editing it):
+
+```json
+{
+  "search": {
+    "default": "https://duckduckgo.com/?q={}",
+    "engines": {
+      "g": "https://www.google.com/search?q={}",
+      "gh": "https://github.com/search?q={}&type=code",
+      "w": "https://en.wikipedia.org/w/index.php?search={}"
+    }
+  }
+}
+```
+
+`{}` is replaced by the percent-encoded query. A template must contain exactly one `{}` and start with `http://` or `https://`; keys must be one word. Invalid entries are dropped with a warning on stderr (an invalid `default` falls back to DuckDuckGo). A missing file means the defaults; a file that isn't valid JSON, or has the wrong shape (e.g. `"engines": []`), is reported on stderr and the defaults are used for everything.
 
 ## Session
 

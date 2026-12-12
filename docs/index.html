@@ -241,7 +241,7 @@ scripts/update-blocklists.sh</code></pre>
   const fill = (id, list) => document.getElementById(id).innerHTML = list.map(card).join('');
 
   fill('features', [
-    ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a Google search','Cmd-L / go prefill the current URL for editing']],
+    ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Keyword engines from config.json: gh tokio searches GitHub','Cmd-L / go prefill the current URL for editing']],
     ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM; F opens in a background tab']],
     ['Tabs', ['Minimal text tab strip, click or J/K to switch','target=_blank and window.open become tabs','Reopen any of the last 10 closed tabs']],
     ['Session', ['Tabs saved after every change, so a crash loses nothing','Restored on launch; background tabs load only when you visit them','Closing the last tab clears it, Cmd-Q keeps it']],

@@ -19,12 +19,22 @@
   const q = document.getElementById("q");
   const label = document.getElementById("label");
   const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
-  window.openCmd = (prompt, text) => {
-    label.textContent = prompt;
+  let prompt = "", keys = [];
+  // Same rule as resolve_input: the first word is an engine key and text follows.
+  const showEngine = () => {
+    const m = q.value.trim().match(/^(\S+)\s+\S/);
+    const key = m && keys.includes(m[1]) ? ` [${m[1]}]` : "";
+    label.textContent = `${prompt}${key}:`;
+  };
+  window.openCmd = (p, text, k) => {
+    prompt = p;
+    keys = k;
     q.value = text;
+    showEngine();
     q.focus();
     q.setSelectionRange(text.length, text.length);
   };
+  q.addEventListener("input", showEngine);
   q.addEventListener("keydown", (e) => {
     if (e.key === "Enter") send({ cmd: "submit", text: q.value });
     else if (e.key === "Escape") send({ cmd: "cancel" });

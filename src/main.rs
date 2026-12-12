@@ -1,4 +1,5 @@
 mod blocking;
+mod config;
 mod control;
 mod downloads;
 mod history;
@@ -23,7 +24,6 @@ use wry::{
 
 const APP_NAME: &str = "quill";
 const START_URL: &str = "about:blank";
-const SEARCH_URL: &str = "https://www.google.com/search?q=";
 // Fixed so every launch and every tab opens the same persistent WebKit store.
 const DATA_STORE_ID: [u8; 16] = [
     0x7a, 0x51, 0x2c, 0x0e, 0x93, 0x4b, 0x4f, 0x1d, 0xa6, 0x38, 0x5e, 0xc2, 0x81, 0x0b, 0xd4, 0x6f,
@@ -178,20 +178,30 @@ fn percent_encode(text: &str) -> String {
         .collect()
 }
 
-/// The command-line rule: a URL or host-looking input is opened (https:// added
-/// when there's no scheme), anything else is searched. None if the result isn't
-/// an allowed URL.
-fn resolve_input(text: &str) -> Option<String> {
+/// The engine key an input searches with: its first word, when that's an engine
+/// key and more text follows.
+fn keyword_search<'a>(text: &'a str, search: &config::Search) -> Option<(&'a str, &'a str)> {
+    let (key, rest) = text.split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    (!rest.is_empty() && search.engines.contains_key(key)).then_some((key, rest))
+}
+
+/// The command-line rule: a keyword search (`gh tokio`), else a URL or
+/// host-looking input is opened (https:// added when there's no scheme), else
+/// it's searched with the default engine. None if the result isn't an allowed URL.
+fn resolve_input(text: &str, search: &config::Search) -> Option<String> {
     let text = text.trim();
     if text.is_empty() {
         return None;
     }
-    let url = if has_scheme(text) || text.eq_ignore_ascii_case("about:blank") {
+    let url = if let Some((key, query)) = keyword_search(text, search) {
+        search.engines[key].replace("{}", &percent_encode(query))
+    } else if has_scheme(text) || text.eq_ignore_ascii_case("about:blank") {
         text.to_string()
     } else if !text.contains(char::is_whitespace) && looks_like_host(text) {
         format!("https://{text}")
     } else {
-        format!("{SEARCH_URL}{}", percent_encode(text))
+        search.default.replace("{}", &percent_encode(text))
     };
     if is_allowed_url(&url) {
         Some(url)
@@ -201,8 +211,10 @@ fn resolve_input(text: &str) -> Option<String> {
     }
 }
 
-fn arg_url() -> Option<String> {
-    std::env::args().nth(1).and_then(|arg| resolve_input(&arg))
+fn arg_url(search: &config::Search) -> Option<String> {
+    std::env::args()
+        .nth(1)
+        .and_then(|arg| resolve_input(&arg, search))
 }
 
 fn build_menu() -> Menu {
@@ -376,6 +388,7 @@ struct Browser {
     /// The tab to reload once the lists being loaded are in use.
     reload_after_rules: Option<u64>,
     blocking_status: String,
+    search: config::Search,
 }
 
 impl Browser {
@@ -386,6 +399,7 @@ impl Browser {
         session_path: PathBuf,
         blocklists: Vec<(String, PathBuf)>,
         unblocked: blocking::Allowlist,
+        search: config::Search,
     ) -> Self {
         let p = proxy.clone();
         let strip = build_ui_webview(
@@ -434,6 +448,7 @@ impl Browser {
             staged_rules: Rc::default(),
             reload_after_rules: None,
             blocking_status: String::new(),
+            search,
         }
     }
 
@@ -711,11 +726,13 @@ impl Browser {
         let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window));
         let _ = self.cmdline.set_visible(true);
         let _ = self.cmdline.focus();
-        let prompt = if new_tab { "tabOpen:" } else { "open:" };
+        let prompt = if new_tab { "tabOpen" } else { "open" };
+        let keys: Vec<&String> = self.search.engines.keys().collect();
         let js = format!(
-            "openCmd({}, {})",
+            "openCmd({}, {}, {})",
             serde_json::to_string(prompt).unwrap(),
-            serde_json::to_string(&text).unwrap()
+            serde_json::to_string(&text).unwrap(),
+            serde_json::to_string(&keys).unwrap()
         );
         let _ = self.cmdline.evaluate_script(&js);
     }
@@ -789,7 +806,7 @@ impl Browser {
     fn restore(&mut self, saved: session::Session) {
         let active = saved.active.min(saved.tabs.len().saturating_sub(1));
         for (i, saved_tab) in saved.tabs.into_iter().enumerate() {
-            let Some(url) = resolve_input(&saved_tab.url) else {
+            let Some(url) = resolve_input(&saved_tab.url, &self.search) else {
                 continue;
             };
             let mut tab = self.build_tab(&url);
@@ -842,7 +859,7 @@ impl Browser {
                 if url.len() > MAX_URL_LEN {
                     return Reply::err("url too long");
                 }
-                let Some(url) = resolve_input(&url) else {
+                let Some(url) = resolve_input(&url, &self.search) else {
                     return Reply::err("refused or empty url");
                 };
                 if new_tab {
@@ -972,7 +989,7 @@ impl Browser {
                 Ok(CmdLineMsg::Submit { text }) => {
                     let new_tab = self.cmdline_target == Some(true);
                     self.close_cmdline();
-                    if let Some(url) = resolve_input(&text) {
+                    if let Some(url) = resolve_input(&text, &self.search) {
                         if new_tab {
                             self.open_tab(&url);
                         } else {
@@ -1124,10 +1141,19 @@ fn main() {
     let saved = session::load(&session_path);
     let unblocked = blocking::Allowlist::load(data_dir.join("unblocked-sites.txt"));
     let blocklists = blocking::lists(&data_dir);
-    let mut browser = Browser::new(window, proxy, history, session_path, blocklists, unblocked);
+    let search = config::load(&data_dir.join("config.json"));
+    let mut browser = Browser::new(
+        window,
+        proxy,
+        history,
+        session_path,
+        blocklists,
+        unblocked,
+        search,
+    );
     browser.load_blocking();
     browser.restore(saved);
-    match arg_url() {
+    match arg_url(&browser.search) {
         Some(url) => browser.open_tab(&url),
         None if browser.tabs.is_empty() => browser.open_tab(START_URL),
         None => {}
@@ -1183,10 +1209,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::resolve_input;
+    use crate::config::{Search, tests::example};
 
     #[test]
     fn input_rule() {
-        let r = |s: &str| resolve_input(s);
+        let search = Search::default();
+        let r = |s: &str| resolve_input(s, &search);
         assert_eq!(r("example.com").as_deref(), Some("https://example.com"));
         assert_eq!(
             r("example.com/a?b=c").as_deref(),
@@ -1201,17 +1229,67 @@ mod tests {
         assert_eq!(r("about:blank").as_deref(), Some("about:blank"));
         assert_eq!(
             r("rust borrow checker").as_deref(),
-            Some("https://www.google.com/search?q=rust%20borrow%20checker")
+            Some("https://duckduckgo.com/?q=rust%20borrow%20checker")
         );
+        assert_eq!(r("foo").as_deref(), Some("https://duckduckgo.com/?q=foo"));
         assert_eq!(
-            r("foo").as_deref(),
-            Some("https://www.google.com/search?q=foo")
+            r("čevapi 東京").as_deref(),
+            Some("https://duckduckgo.com/?q=%C4%8Devapi%20%E6%9D%B1%E4%BA%AC")
         );
+        // Without "://" it's not a scheme, so it's searched as text, never opened.
         assert_eq!(
             r("javascript:alert(1)").as_deref(),
+            Some("https://duckduckgo.com/?q=javascript%3Aalert%281%29")
+        );
+        assert_eq!(r("javascript://x.y/%0Aalert(1)"), None);
+        assert_eq!(r("file:///etc/passwd"), None);
+        assert_eq!(r("  "), None);
+    }
+
+    #[test]
+    fn keyword_engines() {
+        let search = example();
+        let r = |s: &str| resolve_input(s, &search);
+        assert_eq!(
+            r("gh tokio UnixListener").as_deref(),
+            Some("https://github.com/search?q=tokio%20UnixListener&type=code")
+        );
+        assert_eq!(
+            r("w rust").as_deref(),
+            Some("https://en.wikipedia.org/w/index.php?search=rust")
+        );
+        assert_eq!(
+            r("  g   a&b=c  ").as_deref(),
+            Some("https://www.google.com/search?q=a%26b%3Dc")
+        );
+        // With text after it, the keyword wins over a URL.
+        assert_eq!(
+            r("g example.com").as_deref(),
+            Some("https://www.google.com/search?q=example.com")
+        );
+        assert_eq!(r("example.com").as_deref(), Some("https://example.com"));
+        assert_eq!(r("g").as_deref(), Some("https://duckduckgo.com/?q=g"));
+        assert_eq!(r("g  ").as_deref(), Some("https://duckduckgo.com/?q=g"));
+        assert_eq!(
+            r("G foo").as_deref(),
+            Some("https://duckduckgo.com/?q=G%20foo")
+        );
+        assert_eq!(
+            r("yt cats").as_deref(),
+            Some("https://duckduckgo.com/?q=yt%20cats")
+        );
+        assert_eq!(
+            r("w Zürich").as_deref(),
+            Some("https://en.wikipedia.org/w/index.php?search=Z%C3%BCrich")
+        );
+        assert_eq!(
+            r("gh {}").as_deref(),
+            Some("https://github.com/search?q=%7B%7D&type=code")
+        );
+        assert_eq!(
+            r("g javascript:alert(1)").as_deref(),
             Some("https://www.google.com/search?q=javascript%3Aalert%281%29")
         );
         assert_eq!(r("file:///etc/passwd"), None);
-        assert_eq!(r("  "), None);
     }
 }
