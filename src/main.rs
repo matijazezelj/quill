@@ -502,6 +502,8 @@ impl Browser {
         if tab.url == START_URL && tab.pending_url.is_none() && !tab.lazy {
             if tab.blank_ready {
                 let _ = tab.webview.load_url(url);
+                // Stop it looking blank, so a second URL in the same batch gets its own tab.
+                tab.url = url.to_string();
             } else {
                 tab.pending_url = Some(url.to_string());
             }
@@ -1020,7 +1022,8 @@ fn main() {
             } => false,
             Event::Opened { urls } => {
                 for url in urls {
-                    if matches!(url.scheme(), "http" | "https") {
+                    if matches!(url.scheme(), "http" | "https") && url.as_str().len() <= MAX_URL_LEN
+                    {
                         b.open_external(url.as_str());
                     } else {
                         eprintln!("{APP_NAME}: refused URL {url}");
