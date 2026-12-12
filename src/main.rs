@@ -97,11 +97,13 @@ enum PageCmd {
     OpenBackground { url: String },
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Deserialize, PartialEq, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 enum Mode {
     Normal,
     Insert,
+    /// Focus is in a cross-origin frame, where quill's keys don't reach.
+    Iframe,
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,7 +351,7 @@ struct Tab {
     committed_url: String,
     /// Restored but not yet shown: `pending_url` waits until the tab is activated.
     lazy: bool,
-    insert_mode: bool,
+    mode: Mode,
     /// History row of the current page, for filling in its title later.
     visit: Option<i64>,
 }
@@ -525,7 +527,7 @@ impl Browser {
             blank_ready: false,
             committed_url: START_URL.to_string(),
             lazy: false,
-            insert_mode: false,
+            mode: Mode::Normal,
             visit: None,
         }
     }
@@ -759,7 +761,11 @@ impl Browser {
             self.active + 1,
             self.tabs.len(),
             label(active),
-            if active.insert_mode { " [insert]" } else { "" },
+            match active.mode {
+                Mode::Normal => "",
+                Mode::Insert => " [insert]",
+                Mode::Iframe => " [iframe]",
+            },
             if unblocked { " [unblocked]" } else { "" }
         ));
         let list: Vec<serde_json::Value> = self
@@ -944,7 +950,7 @@ impl Browser {
                 }
                 let cmd = serde_json::from_str::<PageCmd>(&msg);
                 if let Ok(PageCmd::Mode { mode }) = cmd {
-                    self.tabs[index].insert_mode = mode == Mode::Insert;
+                    self.tabs[index].mode = mode;
                     self.refresh_chrome();
                     return true;
                 }

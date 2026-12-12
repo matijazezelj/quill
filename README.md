@@ -30,7 +30,7 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
 ## Keybindings
 
-Normal mode is when focus isn't in a text field. Focusing a text field (by click or by the page) switches to insert mode, shown as `[insert]` in the window title; Esc leaves it.
+Normal mode is when focus isn't in a text field. Focusing a text field (by click or by the page) switches to insert mode, shown as `[insert]` in the window title; Esc leaves it. Keys keep working when focus is inside a same-origin frame; when it's inside a cross-origin frame (a video embed, say) the title shows `[iframe]` and quill's keys do nothing until you click the page outside the frame.
 
 | Key | Action |
 |---|---|
@@ -75,7 +75,7 @@ Menu:
 
 Clicking a tab in the strip switches to it.
 
-Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots are included.
+Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` resolves a frame's links against that frame's base URL.
 
 Links with `target=_blank` and `window.open()` open in a new tab.
 
@@ -176,9 +176,13 @@ npm run lint
 
 ## Security
 
-- Page JavaScript can't reach quill's bridge. `assets/inject.js` runs in an isolated WebKit content world (`quill`), and its message handler is registered only in that world, so page scripts can't see or call it, and can't see or change inject.js. Tabs have no `window.ipc`. Messages are accepted only from the main frame. Synthetic key events dispatched by the page are ignored (`isTrusted`). The `unsafe` code for this lives in `src/macos.rs`.
+- Page JavaScript can't reach quill's bridge. `assets/inject.js` runs in an isolated WebKit content world (`quill`), and its message handler is registered only in that world, so page scripts can't see or call it, and can't see or change inject.js. Tabs have no `window.ipc`. Messages are accepted only from the main frame. inject.js runs only there too; it reads same-origin frames' DOM from the main frame (for hints) and adds its key listeners to a same-origin frame when focus enters it, still in the isolated world. Synthetic key events dispatched by the page are ignored (`isTrusted`). The `unsafe` code for this lives in `src/macos.rs`.
 - Rust still treats every message from a page as untrusted: commands are checked against an allowlist (serde enums), lengths are capped, URLs must be `http(s)` or `about:blank`, and commands from background tabs are ignored.
 
 - Only `http`, `https` and `about:blank` navigations are allowed, in every frame; refusals are logged to stderr.
 - Camera and microphone requests are denied.
 - Web inspector is on in debug builds only.
+
+## Known limitations
+
+- Hints don't reach into cross-origin iframes: their DOM can't be read from the main frame, and inject.js isn't injected into frames. While focus is in one, the title shows `[iframe]` and keys go to the frame; click the page to get them back.

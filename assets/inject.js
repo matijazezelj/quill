@@ -57,13 +57,31 @@
     "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit",
   ]);
 
+  // null for a cross-origin frame (contentDocument is null or throws).
+  const frameDocument = (el) => {
+    if (!el || (el.tagName !== "IFRAME" && el.tagName !== "FRAME")) return null;
+    try {
+      return el.contentDocument;
+    } catch {
+      return null;
+    }
+  };
+
+  // Follows focus through shadow roots and same-origin frames.
   const deepActiveElement = () => {
     let el = document.activeElement;
-    while (el && el.shadowRoot && el.shadowRoot.activeElement) {
-      el = el.shadowRoot.activeElement;
+    for (;;) {
+      if (el && el.shadowRoot && el.shadowRoot.activeElement) {
+        el = el.shadowRoot.activeElement;
+      } else if (frameDocument(el) && frameDocument(el).activeElement) {
+        el = frameDocument(el).activeElement;
+      } else {
+        return el;
+      }
     }
-    return el;
   };
+
+  const isFrame = (el) => !!el && (el.tagName === "IFRAME" || el.tagName === "FRAME");
 
   const isEditable = (el) => {
     if (!el) return false;
@@ -77,12 +95,52 @@
     mode = next;
     send({ cmd: "mode", mode });
   };
-  const syncMode = () => setMode(isEditable(deepActiveElement()) ? "insert" : "normal");
+  const syncMode = () => {
+    const el = deepActiveElement();
+    setMode(isEditable(el) ? "insert" : isFrame(el) ? "iframe" : "normal");
+  };
 
-  window.addEventListener("focusin", syncMode, true);
-  // focusout fires before the next element gets focus.
-  window.addEventListener("focusout", () => setTimeout(syncMode, 0), true);
-  window.addEventListener("focus", () => send({ cmd: "mode", mode }));
+  // Key events in a frame go to that frame's window only. inject.js runs in
+  // the main frame alone, so same-origin frames get its listeners when focus
+  // enters them. Hooks are per document, so one that navigates is hooked
+  // again when its new document loads (load events of frames are captured;
+  // they don't reach the window).
+  const hooked = new WeakSet();
+  const hookFocusedFrames = () => {
+    let el = document.activeElement;
+    for (;;) {
+      if (el && el.shadowRoot && el.shadowRoot.activeElement) {
+        el = el.shadowRoot.activeElement;
+        continue;
+      }
+      const doc = frameDocument(el);
+      if (!doc || !doc.defaultView) return;
+      if (!hooked.has(doc)) {
+        hooked.add(doc);
+        listen(doc.defaultView);
+      }
+      el = doc.activeElement;
+    }
+  };
+  // Focus moving into a frame blurs the window it leaves.
+  const rehook = () =>
+    setTimeout(() => {
+      hookFocusedFrames();
+      syncMode();
+    }, 0);
+  const listen = (win) => {
+    win.addEventListener("keydown", onKey, true);
+    win.addEventListener("focusin", syncMode, true);
+    // focusout fires before the next element gets focus.
+    win.addEventListener("focusout", () => setTimeout(syncMode, 0), true);
+    win.addEventListener("blur", rehook);
+    win.document.addEventListener("load", (e) => isFrame(e.target) && rehook(), true);
+  };
+
+  window.addEventListener("focus", () => {
+    syncMode();
+    send({ cmd: "mode", mode });
+  });
 
   // ---- Hints ----
 
@@ -97,18 +155,85 @@
     return out;
   };
 
-  const visibleRect = (el) => {
-    const rect = Array.from(el.getClientRects()).find((r) => r.width > 0 && r.height > 0);
-    if (!rect) return null;
-    if (rect.bottom < 0 || rect.right < 0 || rect.top > window.innerHeight || rect.left > window.innerWidth) {
-      return null;
+  const intersect = (a, b) => {
+    const left = Math.max(a.left, b.left);
+    const top = Math.max(a.top, b.top);
+    const right = Math.min(a.right, b.right);
+    const bottom = Math.min(a.bottom, b.bottom);
+    return right > left && bottom > top ? { left, top, right, bottom } : null;
+  };
+
+  // A frame's document and how to place it in the top viewport: (dx, dy) is
+  // its viewport's offset, clip the part of the top viewport it shows, and
+  // shown(x, y) whether a point of it (in its own coordinates) isn't covered
+  // in any ancestor document.
+  const topFrame = () => ({
+    doc: document,
+    win: window,
+    dx: 0,
+    dy: 0,
+    clip: { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
+    shown: () => true,
+  });
+
+  // Same-origin iframes only: the isolated world can read their DOM but has
+  // no script in them, so they are walked from here.
+  const childFrames = (frame) => {
+    const out = [];
+    for (const el of collect(frame.doc, "iframe, frame", [])) {
+      let doc;
+      try {
+        doc = el.contentDocument;
+      } catch {
+        continue;
+      }
+      const win = el.contentWindow;
+      if (!doc || !win || frame.win.getComputedStyle(el).visibility === "hidden") continue;
+      const r = el.getBoundingClientRect();
+      const style = frame.win.getComputedStyle(el);
+      // The frame's viewport is the iframe's content box.
+      const x = r.left + el.clientLeft + parseFloat(style.paddingLeft);
+      const y = r.top + el.clientTop + parseFloat(style.paddingTop);
+      const clip = intersect(frame.clip, {
+        left: x + frame.dx,
+        top: y + frame.dy,
+        right: x + frame.dx + win.innerWidth,
+        bottom: y + frame.dy + win.innerHeight,
+      });
+      if (!clip) continue;
+      const root = el.getRootNode();
+      const child = {
+        doc,
+        win,
+        dx: x + frame.dx,
+        dy: y + frame.dy,
+        clip,
+        shown: (px, py) => root.elementFromPoint(px + x, py + y) === el && frame.shown(px + x, py + y),
+      };
+      out.push(child, ...childFrames(child));
     }
-    if (getComputedStyle(el).visibility === "hidden") return null;
+    return out;
+  };
+
+  // The element's rect in the top viewport, clipped to its frame, or null if
+  // it can't be seen.
+  const visibleRect = (el, frame) => {
+    const local = Array.from(el.getClientRects()).find((r) => r.width > 0 && r.height > 0);
+    if (!local) return null;
+    const rect = intersect(frame.clip, {
+      left: local.left + frame.dx,
+      top: local.top + frame.dy,
+      right: local.right + frame.dx,
+      bottom: local.bottom + frame.dy,
+    });
+    if (!rect) return null;
+    if (frame.win.getComputedStyle(el).visibility === "hidden") return null;
     // Skip elements covered by something else (modals, sticky headers).
-    const x = Math.min(Math.max(rect.left + rect.width / 2, 0), window.innerWidth - 1);
-    const y = Math.min(Math.max(rect.top + rect.height / 2, 0), window.innerHeight - 1);
+    const x = (rect.left + rect.right) / 2 - frame.dx;
+    const y = (rect.top + rect.bottom) / 2 - frame.dy;
     const hit = el.getRootNode().elementFromPoint(x, y);
     if (hit && !el.contains(hit) && !hit.contains(el)) return null;
+    if (!frame.shown(x, y)) return null;
     return rect;
   };
 
@@ -130,6 +255,7 @@
   const stopHints = () => {
     if (!hints) return;
     hints.host.remove();
+    for (const win of hints.frameWindows) win.removeEventListener("scroll", stopHints);
     hints = null;
   };
 
@@ -137,11 +263,18 @@
     stopHints();
     const selector = background ? "a[href]" : CLICKABLE;
     const targets = [];
-    for (const el of new Set(collect(document, selector, []))) {
-      const rect = visibleRect(el);
-      if (rect) targets.push({ el, rect });
+    const top = topFrame();
+    const frames = [top, ...childFrames(top)];
+    for (const frame of frames) {
+      for (const el of new Set(collect(frame.doc, selector, []))) {
+        const rect = visibleRect(el, frame);
+        if (rect) targets.push({ el, rect });
+      }
     }
     if (targets.length === 0) return;
+    // Scrolling a frame moves its links away from their labels.
+    const frameWindows = frames.slice(1).map((f) => f.win);
+    for (const win of frameWindows) win.addEventListener("scroll", stopHints);
 
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
@@ -165,7 +298,7 @@
       return { el, label: labels[i], node };
     });
     document.documentElement.appendChild(host);
-    hints = { host, items, typed: "", background };
+    hints = { host, items, typed: "", background, frameWindows };
   };
 
   const activateHint = (el, background) => {
@@ -273,53 +406,51 @@
     hidePopup();
   };
 
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      // Synthetic events dispatched by page scripts are not keypresses.
-      if (!e.isTrusted) return;
-      if (hints) return hintKey(e);
-      const active = deepActiveElement();
-      if (isEditable(active)) {
-        resetPending();
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          active.blur();
-          setMode("normal");
-        } else {
-          setMode("insert");
-        }
-        return;
-      }
-      setMode("normal");
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-      if (e.key.length !== 1) {
-        if (e.key === "Escape" && pending) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          resetPending();
-        }
-        return;
-      }
-      const seq = pending + e.key;
+  function onKey(e) {
+    // Synthetic events dispatched by page scripts are not keypresses.
+    if (!e.isTrusted) return;
+    if (hints) return hintKey(e);
+    const active = deepActiveElement();
+    if (isEditable(active)) {
       resetPending();
-      const isPrefix = Object.keys(bindings).some((k) => k.length > seq.length && k.startsWith(seq));
-      const binding = bindings[seq];
-      if (!binding && !isPrefix) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (binding) {
-        const action = binding[1];
-        if (typeof action === "function") action();
-        else send(action);
-        return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        active.blur();
+        setMode("normal");
+      } else {
+        setMode("insert");
       }
-      // The popup stays open until the next key; the leader shows it at once.
-      pending = seq;
-      if (seq === " ") showPopup(seq);
-      else timer = setTimeout(() => showPopup(seq), POPUP_DELAY_MS);
-    },
-    true,
-  );
+      return;
+    }
+    setMode("normal");
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (e.key.length !== 1) {
+      if (e.key === "Escape" && pending) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetPending();
+      }
+      return;
+    }
+    const seq = pending + e.key;
+    resetPending();
+    const isPrefix = Object.keys(bindings).some((k) => k.length > seq.length && k.startsWith(seq));
+    const binding = bindings[seq];
+    if (!binding && !isPrefix) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (binding) {
+      const action = binding[1];
+      if (typeof action === "function") action();
+      else send(action);
+      return;
+    }
+    // The popup stays open until the next key; the leader shows it at once.
+    pending = seq;
+    if (seq === " ") showPopup(seq);
+    else timer = setTimeout(() => showPopup(seq), POPUP_DELAY_MS);
+  }
+
+  listen(window);
 })();

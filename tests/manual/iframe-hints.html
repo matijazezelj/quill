@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>quill: hints in iframes</title>
+<!-- Serve with: python3 -m http.server --bind 127.0.0.1 8772 (from tests/manual), open
+     http://127.0.0.1:8772/iframe-hints.html#scrolled (scrolls the page and the first frame), press f.
+     Expected: labels on links in the bordered frame and the nested one, none in the hidden,
+     off-screen or cross-origin (localhost) frames, and no console errors.
+     Following a hint to the frame's text input shows [insert]; Esc returns to normal and j/k work
+     while focus stays in the frame. -->
+<style>
+  body { font: 14px system-ui; margin: 20px; }
+  .spacer { height: 400px; background: repeating-linear-gradient(#fff 0 40px, #eee 40px 80px); }
+  iframe.main { width: 500px; height: 260px; border: 12px solid #36c; padding: 18px; }
+</style>
+<p><a href="iframe-frame.html?top">top-level link</a></p>
+<div class="spacer"></div>
+<iframe class="main" src="iframe-frame.html"></iframe>
+<iframe src="iframe-frame.html?hidden" style="visibility:hidden;width:200px;height:100px"></iframe>
+<iframe src="iframe-frame.html?offscreen" style="position:absolute;left:-2000px;width:200px;height:100px"></iframe>
+<p>Cross-origin (localhost) frame:</p>
+<iframe id="xo" style="width:400px;height:120px"></iframe>
+<script>
+  document.getElementById("xo").src = `http://localhost:${location.port}/iframe-frame.html?cross`;
+  // #scrolled scrolls the page and the first frame, so label alignment can be checked.
+  if (location.hash === "#scrolled") {
+    addEventListener("load", () => {
+      scrollTo(0, 300);
+      document.querySelector("iframe.main").contentWindow.scrollTo(0, 120);
+    });
+  }
+  // #xofocus moves focus into the cross-origin frame: the title should show [iframe].
+  if (location.hash === "#xofocus") {
+    addEventListener("load", () => setTimeout(() => document.getElementById("xo").focus(), 500));
+  }
+</script>
+<div class="spacer"></div>
+<p><a href="iframe-frame.html?bottom">bottom link</a></p>
