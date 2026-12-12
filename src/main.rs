@@ -257,6 +257,9 @@ struct Tab {
     webview: WebView,
     title: String,
     url: String,
+    /// Loaded once the initial about:blank has committed, so the tab already has
+    /// a document with inject.js while a slow or failing first load is pending.
+    pending_url: Option<String>,
 }
 
 struct Browser {
@@ -314,7 +317,7 @@ impl Browser {
         self.next_id += 1;
         let (p1, p2, p3) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
         let webview = WebViewBuilder::new()
-            .with_url(url)
+            .with_url(START_URL)
             .with_bounds(tab_bounds(&self.window))
             .with_visible(false)
             .with_data_store_identifier(DATA_STORE_ID)
@@ -346,6 +349,7 @@ impl Browser {
             webview,
             title: String::new(),
             url: url.to_string(),
+            pending_url: (url != START_URL).then(|| url.to_string()),
         }
     }
 
@@ -525,7 +529,13 @@ impl Browser {
             }
             UserEvent::Url { tab, url } => {
                 if let Some(i) = self.index_of(tab) {
-                    self.tabs[i].url = url;
+                    let tab = &mut self.tabs[i];
+                    match tab.pending_url.take() {
+                        Some(pending) => {
+                            let _ = tab.webview.load_url(&pending);
+                        }
+                        None => tab.url = url,
+                    }
                     self.refresh_chrome();
                 }
             }
