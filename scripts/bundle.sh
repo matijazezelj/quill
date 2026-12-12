@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Builds target/release/quill.app. With "install": copies it to ~/Applications,
+# Builds target/release/quill.app, with the block lists pinned in blocklists.lock
+# inside it. With "install": copies it to ~/Applications,
 # registers it with Launch Services and, once, carries over the WebKit logins of
 # the unbundled binary.
 set -euo pipefail
@@ -9,7 +10,7 @@ ID=dev.quill.browser
 APP=target/release/quill.app
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
-cargo build --release
+cargo build --release --locked
 rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 cp target/release/quill $APP/Contents/MacOS/quill
@@ -21,6 +22,7 @@ for s in 16 32 128 256 512; do
   sips -z $((s * 2)) $((s * 2)) raycast/assets/icon.png --out $ICONSET/icon_${s}x${s}@2x.png >/dev/null
 done
 iconutil -c icns $ICONSET -o $APP/Contents/Resources/quill.icns
+scripts/fetch-blocklists.sh $APP/Contents/Resources/blocklists
 
 cat > $APP/Contents/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

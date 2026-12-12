@@ -6,10 +6,28 @@ use std::path::{Path, PathBuf};
 /// Prefix of quill's identifiers in WebKit's rule-list store; other lists there are left alone.
 pub const ID_PREFIX: &str = "quill-";
 
-/// The block lists installed by scripts/update-blocklists.sh, as (identifier, file).
-/// The identifier changes with the file, so WebKit compiles a list again only then.
+/// The block lists to load, as (identifier, file): the data folder's, installed by
+/// scripts/fetch-blocklists.sh, when it has any, else the ones shipped in quill.app.
 pub fn lists(data_dir: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(data_dir.join("blocklists")) else {
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/blocklists")));
+    let lists = std::iter::once(data_dir.join("blocklists"))
+        .chain(bundled)
+        .map(|dir| lists_in(&dir))
+        .find(|lists| !lists.is_empty())
+        .unwrap_or_default();
+    if lists.is_empty() {
+        eprintln!(
+            "quill: no block lists, so content blocking is off; scripts/fetch-blocklists.sh installs them"
+        );
+    }
+    lists
+}
+
+/// The identifier changes with the file, so WebKit compiles a list again only then.
+fn lists_in(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut lists: Vec<(String, PathBuf)> = entries

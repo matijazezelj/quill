@@ -1,0 +1,9 @@
+# Block lists pinned to one release of github.com/bnema/ublock-webkit-filters.
+# scripts/fetch-blocklists.sh checks downloads against these hashes;
+# scripts/bump-blocklists.sh <tag> changes them.
+tag v2026.12.12
+8f5c880caf48defc8f26c1e03d4f0679cf7c2026d9c8d2dad006f3cd22d3903b  easylist.json
+955ec2fdda054b099e18b2db5242ce306f02c4f0b26a61fa3e2aa7e15f141152  easyprivacy.json
+30c538c965cf70e63670eea3e2fce9eb4c6bdb9cb62827dd55473259edead105  peter-lowe.json
+513653c0dfe61bd042e931e84046b5a30e2a24d491b0c597ef6c05d82c0d8760  ublock-filters.json
+65ff53be4efb2447ede8f1d210d2dcb1f087fb02ff8f9ea8ddb8d34aadef312b  ublock-badware.json

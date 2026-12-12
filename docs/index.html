@@ -161,7 +161,7 @@ footer{color:var(--soft);font-size:14px}
     <h2>Ads and trackers blocked inside WebKit</h2>
     <p>quill compiles EasyList, EasyPrivacy, Peter Lowe's list and uBlock's filters and badware lists into WebKit content rule lists (about 244,000 rules). WebKit applies them before each request and hides known ad elements site by site, so blocking adds no extension and no per-page script.</p>
     <div class="flow" aria-label="How lists get into quill">
-      <span>update-blocklists.sh downloads lists</span><b>→</b><span>checksums verified</span><b>→</b><span>WebKit compiles once (~6 s)</span><b>→</b><span>later launches load them in ~50 ms</span>
+      <span>lists pinned by hash in the repo</span><b>→</b><span>shipped inside quill.app</span><b>→</b><span>WebKit compiles once (~6 s)</span><b>→</b><span>later launches load them in ~50 ms</span>
     </div>
     <p style="margin-top:16px"><kbd>SPC</kbd> <kbd>b</kbd> turns blocking off for a site that breaks, or back on. The choice is remembered, the tab strip shows <code>unblocked</code>, and a list that fails to compile is reported while the others keep working.</p>
   </div>
@@ -211,11 +211,10 @@ footer{color:var(--soft);font-size:14px}
 <section class="band alt" id="install">
   <div class="wrap">
     <h2>Build it yourself</h2>
-    <p>Needs macOS 14 or later on Apple Silicon and a Rust toolchain. The install script builds <code>quill.app</code>, signs it ad hoc and puts it in <code>~/Applications</code>; the second script fetches and verifies the block lists.</p>
+    <p>Needs macOS 14 or later on Apple Silicon and a Rust toolchain. The install script builds <code>quill.app</code>, signs it ad hoc and puts it in <code>~/Applications</code>, with the pinned block lists inside.</p>
     <pre style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px"><code>git clone https://github.com/matijazezelj/quill.git
 cd quill
-scripts/bundle.sh install
-scripts/update-blocklists.sh</code></pre>
+scripts/bundle.sh install</code></pre>
     <p>The Raycast extension lives in <code>raycast/</code>: <code>npm install &amp;&amp; npm run dev</code>. Full details are in the <a href="https://github.com/matijazezelj/quill#readme">README</a>.</p>
   </div>
 </section>
