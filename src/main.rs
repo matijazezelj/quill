@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+mod control;
+mod history;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use serde::Deserialize;
@@ -30,6 +34,9 @@ const TABSTRIP_HTML: &str = include_str!("../assets/tabstrip.html");
 
 #[derive(Debug)]
 enum UserEvent {
+    Control(control::Command, control::ReplySender),
+    Quit,
+    Committed { tab: u64, url: String },
     Menu(MenuId),
     Page { tab: u64, msg: String },
     CmdLine(String),
@@ -82,6 +89,9 @@ fn data_dir() -> PathBuf {
     let base = directories::BaseDirs::new().expect("no home directory");
     let dir = base.data_dir().join(APP_NAME);
     std::fs::create_dir_all(&dir).expect("cannot create data dir");
+    // Holds history and the control socket.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        .expect("cannot restrict data dir");
     dir
 }
 
@@ -291,6 +301,8 @@ struct Tab {
     /// a document with inject.js while a slow or failing first load is pending.
     pending_url: Option<String>,
     insert_mode: bool,
+    /// History row of the current page, for filling in its title later.
+    visit: Option<i64>,
 }
 
 struct Browser {
@@ -304,10 +316,11 @@ struct Browser {
     cmdline: WebView,
     /// Some(new_tab) while the command line is open.
     cmdline_target: Option<bool>,
+    history: history::History,
 }
 
 impl Browser {
-    fn new(window: Window, proxy: EventLoopProxy<UserEvent>) -> Self {
+    fn new(window: Window, proxy: EventLoopProxy<UserEvent>, history: history::History) -> Self {
         let p = proxy.clone();
         let strip = build_ui_webview(
             &window,
@@ -340,6 +353,7 @@ impl Browser {
             strip,
             cmdline,
             cmdline_target: None,
+            history,
         }
     }
 
@@ -379,9 +393,10 @@ impl Browser {
                 let _ = p2.send_event(UserEvent::Title { tab: id, title });
             })
             .with_on_page_load_handler(move |event, url| {
-                if let PageLoadEvent::Finished = event {
-                    let _ = p3.send_event(UserEvent::Url { tab: id, url });
-                }
+                let _ = p3.send_event(match event {
+                    PageLoadEvent::Started => UserEvent::Committed { tab: id, url },
+                    PageLoadEvent::Finished => UserEvent::Url { tab: id, url },
+                });
             })
             .build_as_child(&self.window)
             .expect("cannot create webview");
@@ -392,6 +407,7 @@ impl Browser {
             url: url.to_string(),
             pending_url: (url != START_URL).then(|| url.to_string()),
             insert_mode: false,
+            visit: None,
         }
     }
 
@@ -527,6 +543,84 @@ impl Browser {
         self.tabs.iter().position(|t| t.id == id)
     }
 
+    fn tab_by_id(&self, id: u64) -> Result<usize, String> {
+        self.index_of(id)
+            .ok_or_else(|| format!("no tab with id {id}"))
+    }
+
+    fn control(&mut self, cmd: control::Command) -> control::Reply {
+        use control::{Command, Reply};
+        use serde_json::{Value, json};
+        let active = &self.tabs[self.active].webview;
+        match cmd {
+            Command::Open { url, new_tab } => {
+                if url.len() > MAX_URL_LEN {
+                    return Reply::err("url too long");
+                }
+                let Some(url) = resolve_input(&url) else {
+                    return Reply::err("refused or empty url");
+                };
+                if new_tab {
+                    self.open_tab(&url);
+                } else {
+                    let _ = active.load_url(&url);
+                }
+                Reply::ok(json!({ "id": self.tabs[self.active].id }))
+            }
+            Command::ListTabs => Reply::ok(Value::Array(
+                self.tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        json!({ "id": t.id, "title": t.title, "url": t.url, "active": i == self.active })
+                    })
+                    .collect(),
+            )),
+            Command::FocusTab { tab } => match self.tab_by_id(tab) {
+                Ok(i) => {
+                    self.activate(i);
+                    self.window.set_minimized(false);
+                    self.window.set_focus();
+                    Reply::ok(Value::Null)
+                }
+                Err(e) => Reply::err(e),
+            },
+            Command::CloseTab { tab } => match self.tab_by_id(tab) {
+                // Closing the last tab quits, after the response is written.
+                Ok(_) if self.tabs.len() == 1 => control::Reply {
+                    result: Ok(Value::Null),
+                    quit: true,
+                },
+                Ok(i) => {
+                    self.close_tab(i);
+                    Reply::ok(Value::Null)
+                }
+                Err(e) => Reply::err(e),
+            },
+            Command::Back => {
+                let _ = active.go_back();
+                Reply::ok(Value::Null)
+            }
+            Command::Forward => {
+                let _ = active.go_forward();
+                Reply::ok(Value::Null)
+            }
+            Command::Reload => {
+                let _ = active.reload();
+                Reply::ok(Value::Null)
+            }
+            Command::HistorySearch { query, limit } => {
+                if query.len() > 1024 {
+                    return Reply::err("query too long");
+                }
+                match self.history.search(&query, limit.clamp(1, 500)) {
+                    Ok(entries) => Reply::ok(json!(entries)),
+                    Err(e) => Reply::err(format!("history: {e}")),
+                }
+            }
+        }
+    }
+
     /// Returns false when the browser should quit.
     fn handle(&mut self, event: UserEvent) -> bool {
         match event {
@@ -607,10 +701,33 @@ impl Browser {
             },
             UserEvent::Title { tab, title } => {
                 if let Some(i) = self.index_of(tab) {
+                    // WebKit clears the title just before the next page commits;
+                    // that blank belongs to no page, so keep it out of history.
+                    if let Some(visit) = self.tabs[i].visit
+                        && !title.is_empty()
+                        && let Err(e) = self.history.set_title(visit, &title)
+                    {
+                        eprintln!("{APP_NAME}: history: {e}");
+                    }
                     self.tabs[i].title = title;
                     self.refresh_chrome();
                 }
             }
+            UserEvent::Committed { tab, url } => {
+                if let Some(i) = self.index_of(tab) {
+                    self.tabs[i].visit = None;
+                    if url != START_URL {
+                        match self.history.add_visit(&url, "") {
+                            Ok(visit) => self.tabs[i].visit = Some(visit),
+                            Err(e) => eprintln!("{APP_NAME}: history: {e}"),
+                        }
+                    }
+                }
+            }
+            UserEvent::Control(cmd, reply) => {
+                let _ = reply.send(self.control(cmd));
+            }
+            UserEvent::Quit => return false,
             UserEvent::NewWindow { tab, url } => {
                 if self.index_of(tab) == Some(self.active)
                     && url.len() <= MAX_URL_LEN
@@ -628,6 +745,13 @@ impl Browser {
                         }
                         None => tab.url = url,
                     }
+                    // WebKit can report the title before the commit, so set it again here.
+                    if let Some(visit) = tab.visit
+                        && !tab.title.is_empty()
+                        && let Err(e) = self.history.set_title(visit, &tab.title)
+                    {
+                        eprintln!("{APP_NAME}: history: {e}");
+                    }
                     self.refresh_chrome();
                 }
             }
@@ -636,11 +760,28 @@ impl Browser {
     }
 }
 
+fn remove_socket(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        eprintln!("{APP_NAME}: cannot remove {}: {e}", path.display());
+    }
+}
+
 fn main() {
-    let _data_dir = data_dir();
+    let data_dir = data_dir();
+    let socket_path = data_dir.join("ctl.sock");
+    let listener = match control::bind(&socket_path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{APP_NAME}: control socket {}: {e}", socket_path.display());
+            std::process::exit(1);
+        }
+    };
+    let history =
+        history::History::open(&data_dir.join("history.db")).expect("cannot open history");
 
     let event_loop: EventLoop<UserEvent> = EventLoopBuilder::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    control::spawn(listener, proxy.clone());
     let menu_proxy = proxy.clone();
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
         let _ = menu_proxy.send_event(UserEvent::Menu(event.id));
@@ -652,12 +793,16 @@ fn main() {
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)
         .expect("cannot create window");
-    let mut browser = Browser::new(window, proxy);
+    let mut browser = Browser::new(window, proxy, history);
     browser.open_tab(&start_url());
     let mut browser = Some(browser);
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
+        if let Event::LoopDestroyed = event {
+            remove_socket(&socket_path);
+            return;
+        }
         let Some(b) = browser.as_mut() else {
             return;
         };

@@ -12,7 +12,7 @@ Requires macOS 14+ (named persistent WebKit data store).
 
 ## Data
 
-- `~/Library/Application Support/quill/`: quill's own files (history, control socket; later milestones).
+- `~/Library/Application Support/quill/` (mode `0700`): `history.db` and `ctl.sock`.
 - Cookies, localStorage etc. live in a fixed-UUID WebKit data store that WebKit manages under `~/Library/WebKit/`. macOS doesn't let a WKWebView keep them in a custom folder.
 
 ## Keybindings
@@ -64,6 +64,35 @@ Clicking a tab in the strip switches to it.
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots are included.
 
 Links with `target=_blank` and `window.open()` open in a new tab.
+
+## Control socket
+
+`~/Library/Application Support/quill/ctl.sock`: a unix socket (mode `0600`, never TCP), removed when quill quits. A second instance refuses to start while one is listening.
+
+Newline-delimited JSON: one request per line, one response per line. Every request has an `id` (number or string); the response echoes it with `"ok": true` and `data`, or `"ok": false` and `error`.
+
+| Command | Fields | `data` |
+|---|---|---|
+| `open` | `url`, `new_tab` (default false) | `{id}` of the tab. Same URL/search rule as the command line |
+| `list_tabs` | | `[{id, title, url, active}]` |
+| `focus_tab` | `tab` | `null`; also brings quill to the front |
+| `close_tab` | `tab` | `null`; closing the last tab quits |
+| `back` / `forward` / `reload` | | `null`; act on the active tab |
+| `history_search` | `query` (default ""), `limit` (default 20, max 500) | `[{url, title, visited_at}]`, newest first, one per URL |
+
+`tab` is a tab id from `list_tabs`. Tab ids are never reused.
+
+```sh
+SOCK="$HOME/Library/Application Support/quill/ctl.sock"
+echo '{"id":1,"cmd":"list_tabs"}' | nc -U "$SOCK"
+echo '{"id":2,"cmd":"open","url":"example.com","new_tab":true}' | nc -U "$SOCK"
+echo '{"id":3,"cmd":"focus_tab","tab":1}' | socat - UNIX-CONNECT:"$SOCK"
+echo '{"id":4,"cmd":"history_search","query":"rust","limit":5}' | nc -U "$SOCK"
+```
+
+## History
+
+`~/Library/Application Support/quill/history.db` (SQLite), table `visits(url, title, visited_at)` with `visited_at` in unix seconds. A row is added when a navigation commits (not for `about:blank`) and gets its title when the page sets one. Nothing else is recorded.
 
 ## Security
 
