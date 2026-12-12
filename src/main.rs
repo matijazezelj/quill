@@ -7,8 +7,8 @@ use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
 use wry::{
-    PageLoadEvent, PermissionResponse, Rect, WebView, WebViewBuilder, WebViewBuilderExtDarwin,
-    WebViewExtMacOS,
+    NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebView, WebViewBuilder,
+    WebViewBuilderExtDarwin, WebViewExtMacOS,
 };
 
 const APP_NAME: &str = "quill";
@@ -21,7 +21,8 @@ const DATA_STORE_ID: [u8; 16] = [
 const STRIP_HEIGHT: f64 = 24.0;
 const CMDLINE_HEIGHT: f64 = 30.0;
 const MAX_CLOSED: usize = 10;
-const MAX_IPC_LEN: usize = 4096;
+const MAX_IPC_LEN: usize = 16 * 1024;
+const MAX_URL_LEN: usize = 8 * 1024;
 
 const INJECT_JS: &str = include_str!("../assets/inject.js");
 const CMDLINE_HTML: &str = include_str!("../assets/cmdline.html");
@@ -35,6 +36,7 @@ enum UserEvent {
     Strip(String),
     Title { tab: u64, title: String },
     Url { tab: u64, url: String },
+    NewWindow { tab: u64, url: String },
 }
 
 // Page messages come from untrusted page JS: anything that doesn't parse into
@@ -52,6 +54,7 @@ enum PageCmd {
     Reload,
     YankUrl,
     Mode { mode: Mode },
+    OpenBackground { url: String },
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -343,7 +346,12 @@ impl Browser {
     fn build_tab(&mut self, url: &str) -> Tab {
         let id = self.next_id;
         self.next_id += 1;
-        let (p1, p2, p3) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let (p1, p2, p3, p4) = (
+            self.proxy.clone(),
+            self.proxy.clone(),
+            self.proxy.clone(),
+            self.proxy.clone(),
+        );
         let webview = WebViewBuilder::new()
             .with_url(START_URL)
             .with_bounds(tab_bounds(&self.window))
@@ -361,6 +369,11 @@ impl Browser {
                     tab: id,
                     msg: req.into_body(),
                 });
+            })
+            // target=_blank and window.open become a new tab in this window.
+            .with_new_window_req_handler(move |url, _| {
+                let _ = p4.send_event(UserEvent::NewWindow { tab: id, url });
+                NewWindowResponse::Deny
             })
             .with_document_title_changed_handler(move |title| {
                 let _ = p2.send_event(UserEvent::Title { tab: id, title });
@@ -391,6 +404,12 @@ impl Browser {
         };
         self.tabs.insert(index, tab);
         self.activate(index);
+    }
+
+    fn open_background_tab(&mut self, url: &str) {
+        let tab = self.build_tab(url);
+        self.tabs.insert(self.active + 1, tab);
+        self.refresh_chrome();
     }
 
     fn activate(&mut self, index: usize) {
@@ -547,6 +566,11 @@ impl Browser {
                         let _ = webview.reload();
                     }
                     Ok(PageCmd::YankUrl) => copy_to_clipboard(&self.active_url()),
+                    Ok(PageCmd::OpenBackground { url }) => {
+                        if url.len() <= MAX_URL_LEN && allow_navigation(&url) {
+                            self.open_background_tab(&url);
+                        }
+                    }
                     Ok(PageCmd::OpenCmdline { new_tab, prefill }) => {
                         self.open_cmdline(new_tab, prefill)
                     }
@@ -585,6 +609,14 @@ impl Browser {
                 if let Some(i) = self.index_of(tab) {
                     self.tabs[i].title = title;
                     self.refresh_chrome();
+                }
+            }
+            UserEvent::NewWindow { tab, url } => {
+                if self.index_of(tab) == Some(self.active)
+                    && url.len() <= MAX_URL_LEN
+                    && allow_navigation(&url)
+                {
+                    self.open_tab(&url);
                 }
             }
             UserEvent::Url { tab, url } => {

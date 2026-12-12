@@ -31,6 +31,7 @@ Normal mode is when focus isn't in a text field. Focusing a text field (by click
 | `H` / `L` | Back / forward |
 | `r` | Reload |
 | `yy` | Copy the current URL |
+| `f` / `F` | Hints: click / open link in a background tab |
 
 Command line: shows `open:` (current tab) or `tabOpen:` (new tab). Enter opens, Esc closes. Input that is a URL, `host.tld[/...]` or `localhost[:port]` is opened (`https://` added when there's no scheme); anything else is a Google search.
 
@@ -46,6 +47,10 @@ Menu:
 | Ctrl-Cmd-F | Fullscreen |
 
 Clicking a tab in the strip switches to it.
+
+Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots are included.
+
+Links with `target=_blank` and `window.open()` open in a new tab.
 
 ## Security
 
