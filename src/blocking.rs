@@ -62,9 +62,9 @@ impl Allowlist {
         let sites = std::fs::read_to_string(&path)
             .unwrap_or_default()
             .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
+            .map(|l| l.trim().to_ascii_lowercase())
+            // Hosts in URLs are ASCII (punycode); anything else would fail to compile.
+            .filter(|l| !l.is_empty() && l.is_ascii() && !l.contains(char::is_whitespace))
             .collect();
         Allowlist { path, sites }
     }

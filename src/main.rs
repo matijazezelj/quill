@@ -342,8 +342,8 @@ struct Tab {
     visit: Option<i64>,
 }
 
-/// (generation, identifiers, lists) of a loaded set of block lists.
-type StagedRules = (u64, Vec<String>, Vec<macos::RuleList>);
+/// A loaded set of block lists: (generation, identifiers, the lists that loaded, why others failed).
+type StagedRules = (u64, Vec<String>, Vec<macos::RuleList>, Option<String>);
 
 struct Browser {
     window: Window,
@@ -373,8 +373,8 @@ struct Browser {
     blocking_generation: u64,
     /// A loaded set of lists waiting for `UserEvent::RulesReady`.
     staged_rules: Rc<RefCell<Option<StagedRules>>>,
-    /// Reload the active tab once the lists being loaded are in use.
-    reload_after_rules: bool,
+    /// The tab to reload once the lists being loaded are in use.
+    reload_after_rules: Option<u64>,
     blocking_status: String,
 }
 
@@ -432,7 +432,7 @@ impl Browser {
             unblocked,
             blocking_generation: 0,
             staged_rules: Rc::default(),
-            reload_after_rules: false,
+            reload_after_rules: None,
             blocking_status: String::new(),
         }
     }
@@ -618,6 +618,7 @@ impl Browser {
         let ids: Vec<String> = lists.iter().map(|(id, _)| id.clone()).collect();
         let remaining = Rc::new(std::cell::Cell::new(lists.len()));
         let loaded: Rc<RefCell<Vec<macos::RuleList>>> = Rc::default();
+        let failed: Rc<RefCell<Vec<String>>> = Rc::default();
         let (staged, proxy, staged_ids) =
             (self.staged_rules.clone(), self.proxy.clone(), ids.clone());
         macos::load_rule_lists(
@@ -630,11 +631,17 @@ impl Browser {
             move |result| {
                 match result {
                     Ok(list) => loaded.borrow_mut().push(list),
-                    Err(e) => eprintln!("{APP_NAME}: blocking: {e}"),
+                    Err(e) => {
+                        eprintln!("{APP_NAME}: blocking: {e}");
+                        failed.borrow_mut().push(e);
+                    }
                 }
                 remaining.set(remaining.get() - 1);
                 if remaining.get() == 0 {
-                    *staged.borrow_mut() = Some((generation, staged_ids.clone(), loaded.take()));
+                    let failed = failed.take();
+                    let error = (!failed.is_empty()).then(|| failed.join("; "));
+                    *staged.borrow_mut() =
+                        Some((generation, staged_ids.clone(), loaded.take(), error));
                     let _ = proxy.send_event(UserEvent::RulesReady);
                 }
             },
@@ -642,20 +649,30 @@ impl Browser {
     }
 
     fn rules_ready(&mut self) {
-        let Some((generation, ids, lists)) = self.staged_rules.borrow_mut().take() else {
+        let Some((generation, ids, lists, error)) = self.staged_rules.borrow_mut().take() else {
             return;
         };
         if generation != self.blocking_generation {
             return;
         }
-        for tab in &self.tabs {
-            macos::set_rule_lists(&tab.content, &lists);
+        let reload = self.reload_after_rules.take();
+        // After a failure keep the lists in use rather than block less than before,
+        // unless nothing is in use yet.
+        if error.is_none() || self.rule_lists.is_empty() {
+            for tab in &self.tabs {
+                macos::set_rule_lists(&tab.content, &lists);
+            }
+            self.rule_lists = lists;
+            if let Some(i) = reload.and_then(|id| self.index_of(id)) {
+                let _ = self.tabs[i].webview.reload();
+            }
         }
-        self.rule_lists = lists;
-        macos::prune_rule_lists(blocking::ID_PREFIX, ids);
-        self.blocking_status.clear();
-        if std::mem::take(&mut self.reload_after_rules) {
-            let _ = self.tabs[self.active].webview.reload();
+        match error {
+            Some(e) => self.blocking_status = format!("block lists failed: {e}"),
+            None => {
+                macos::prune_rule_lists(blocking::ID_PREFIX, ids);
+                self.blocking_status.clear();
+            }
         }
         self.refresh_chrome();
     }
@@ -670,7 +687,7 @@ impl Browser {
         }
         if !self.blocklists.is_empty() {
             self.blocking_status = "updating block lists…".into();
-            self.reload_after_rules = true;
+            self.reload_after_rules = Some(self.tabs[self.active].id);
             self.load_blocking();
         }
         self.refresh_chrome();
@@ -718,17 +735,15 @@ impl Browser {
             }
         };
         let active = &self.tabs[self.active];
+        let unblocked =
+            blocking::site_of(&active.committed_url).is_some_and(|s| self.unblocked.covers(&s));
         self.window.set_title(&format!(
             "[{}/{}] {}{}{}",
             self.active + 1,
             self.tabs.len(),
             label(active),
             if active.insert_mode { " [insert]" } else { "" },
-            if blocking::site_of(&active.committed_url).is_some_and(|s| self.unblocked.covers(&s)) {
-                " [unblocked]"
-            } else {
-                ""
-            }
+            if unblocked { " [unblocked]" } else { "" }
         ));
         let list: Vec<serde_json::Value> = self
             .tabs
@@ -736,12 +751,16 @@ impl Browser {
             .enumerate()
             .map(|(i, t)| serde_json::json!({ "title": label(t), "active": i == self.active }))
             .collect();
-        let status = [self.blocking_status.as_str(), self.download_status.as_str()]
-            .iter()
-            .filter(|s| !s.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join("   ");
+        let status = [
+            if unblocked { "unblocked" } else { "" },
+            self.blocking_status.as_str(),
+            self.download_status.as_str(),
+        ]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("   ");
         let js = format!(
             "render({}, {})",
             serde_json::Value::Array(list),
