@@ -33,6 +33,7 @@ const CMDLINE_HEIGHT: f64 = 30.0;
 const COMPLETION_ROWS: usize = 8;
 const COMPLETION_ROW_HEIGHT: f64 = 24.0;
 const MAX_CLOSED: usize = 10;
+// inject.js trims what `yp` copies to fit: MAX_MESSAGE_BYTES there.
 const MAX_IPC_LEN: usize = 16 * 1024;
 const MAX_URL_LEN: usize = 8 * 1024;
 

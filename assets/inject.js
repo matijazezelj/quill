@@ -413,7 +413,23 @@
   // Text of the last popup `yp` can copy. Key-prefix popups don't count: the
   // `y` of `yp` itself would show one.
   let copyable = "";
-  const MAX_COPY = 12000; // stays under quill's limit for a message, after JSON escaping
+  // Rust drops a page message longer than this many UTF-8 bytes: MAX_IPC_LEN in src/main.rs.
+  const MAX_MESSAGE_BYTES = 16 * 1024;
+  const messageBytes = (msg) => new TextEncoder().encode(JSON.stringify(msg)).length;
+
+  // The longest start of text whose copy_text message still fits, and how many
+  // characters it keeps. Cut by code point so an emoji isn't split in half.
+  const copyMessage = (text) => {
+    const chars = [...text];
+    const msg = (n) => ({ cmd: "copy_text", text: chars.slice(0, n).join("") });
+    let lo = 0, hi = chars.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (messageBytes(msg(mid)) <= MAX_MESSAGE_BYTES) lo = mid;
+      else hi = mid - 1;
+    }
+    return { msg: msg(lo), kept: lo, cut: lo < chars.length };
+  };
 
   // rows: [keys, description] pairs.
   const showPopup = (title, rows, { prefix = false } = {}) => {
@@ -483,8 +499,9 @@
 
   const copyPopup = () => {
     if (!copyable) return showPopup("nothing to copy: open a popup first (gh, gs, gr, gd, ?)", [], { prefix: true });
-    send({ cmd: "copy_text", text: copyable.slice(0, MAX_COPY) });
-    showPopup("copied to clipboard", [], { prefix: true });
+    const { msg, kept, cut } = copyMessage(copyable);
+    send(msg);
+    showPopup(cut ? `copied to clipboard (cut to ${kept} characters)` : "copied to clipboard", [], { prefix: true });
   };
 
   // Navigation Timing records the page's load, not the current moment.

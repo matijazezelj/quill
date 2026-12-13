@@ -56,7 +56,7 @@ A key quill acts on never reaches the page: not its keydown, and not its keypres
 | `H` / `L` | Back / forward |
 | `r` | Reload |
 | `yy` | Copy the current URL |
-| `yp` | Copy the text of the last popup you opened on the page (`gh`, `gs`, `gr`, `gd`, `?`) |
+| `yp` | Copy the text of the last popup you opened on the page (`gh`, `gs`, `gr`, `gd`, `?`); text over about 16 KB is cut, and the confirmation says so |
 | `gh` | Popup with the page's response headers (cookie values hidden); Esc closes it |
 | `gr` | Popup with the server redirects that led to the page, first URL to last; Esc closes it |
 | `gd` | Popup with the page's load timings: time until the request, first byte, download, dom ready, load, protocol and size |
