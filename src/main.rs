@@ -90,6 +90,8 @@ enum PageCmd {
     OpenCmdline { new_tab: bool, prefill: bool },
     NextTab,
     PrevTab,
+    GoToTab { number: usize },
+    LastTab,
     CloseTab,
     ReopenTab,
     Back,
@@ -1281,6 +1283,13 @@ impl Browser {
                     }
                     Ok(PageCmd::NextTab) => self.cycle(true),
                     Ok(PageCmd::PrevTab) => self.cycle(false),
+                    // Numbered from 1, as in the title's [2/5].
+                    Ok(PageCmd::GoToTab { number }) => {
+                        if (1..=self.tabs.len()).contains(&number) {
+                            self.activate(number - 1);
+                        }
+                    }
+                    Ok(PageCmd::LastTab) => self.activate(self.tabs.len() - 1),
                     Ok(PageCmd::CloseTab) => return self.close_tab(self.active),
                     Ok(PageCmd::ReopenTab) => {
                         if let Some(url) = self.closed.pop() {

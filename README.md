@@ -67,6 +67,7 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 | `SPC o` / `SPC O` | Open / tab open |
 | `SPC e` | Edit URL |
 | `SPC t` / `SPC T` | Next / previous tab |
+| `SPC 1` … `SPC 9` / `SPC z` | Go to tab 1–9 (numbered as in the title's `[2/5]`) / the last tab |
 | `SPC x` / `SPC u` | Close tab / reopen closed tab |
 | `SPC h` / `SPC l` | Back / forward |
 | `SPC r` | Reload |

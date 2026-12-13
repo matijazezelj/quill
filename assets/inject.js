@@ -55,9 +55,13 @@
     " r": ["reload", { cmd: "reload" }],
     " y": ["copy URL", { cmd: "yank_url" }],
     " b": ["toggle blocking for site", { cmd: "toggle_blocking" }],
+    " z": ["last tab", { cmd: "last_tab" }],
     " f": ["hint: click", hint(false)],
     " F": ["hint: background tab", hint(true)],
   };
+
+  // SPC 1 … SPC 9.
+  for (let n = 1; n <= 9; n++) bindings[` ${n}`] = ["go to tab <num>", { cmd: "go_to_tab", number: n }];
 
   const NON_TEXT_INPUTS = new Set([
     "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit",
@@ -420,21 +424,28 @@
     popup = host;
   };
 
-  const showPrefix = (prefix) =>
-    showPopup(
-      keyName(prefix),
-      Object.entries(bindings)
-        .filter(([k]) => k.length > prefix.length && k.startsWith(prefix))
-        .map(([k, [desc]]) => [keyName(k.slice(prefix.length, prefix.length + 1)), desc]),
-      { prefix: true },
-    );
+  // The popups list SPC 1 … SPC 9 once, as SPC <num>.
+  const numbered = (keys) => keys.replace(/[1-9]$/, "<num>");
+
+  const showPrefix = (prefix) => {
+    const rows = new Map();
+    for (const [k, [desc]] of Object.entries(bindings)) {
+      if (k.length > prefix.length && k.startsWith(prefix)) {
+        rows.set(keyName(numbered(k.slice(prefix.length, prefix.length + 1))), desc);
+      }
+    }
+    const width = Math.max(...[...rows.keys()].map((k) => k.length));
+    showPopup(keyName(prefix), [...rows].map(([k, desc]) => [k.padEnd(width), desc]), { prefix: true });
+  };
 
   // Every binding once per action, its keys side by side ("o, SPC o").
   const showHelp = () => {
     const keysFor = new Map();
     for (const [k, [desc]] of Object.entries(bindings)) {
       if (k === "?") continue;
-      keysFor.set(desc, [...(keysFor.get(desc) || []), seqName(k)]);
+      const keys = keysFor.get(desc) || [];
+      const name = seqName(numbered(k));
+      if (!keys.includes(name)) keysFor.set(desc, [...keys, name]);
     }
     const rows = [...keysFor].map(([desc, keys]) => [keys.join(", "), desc]);
     const width = Math.max(...rows.map(([keys]) => keys.length));
