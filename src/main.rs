@@ -335,6 +335,15 @@ fn matches_words(words: &[String], title: &str, url: &str) -> bool {
         .all(|w| title.contains(w.as_str()) || url.contains(w.as_str()))
 }
 
+/// `text` cut to `max` characters, with "…" added when cut.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() > max {
+        text.chars().take(max).chain(['…']).collect()
+    } else {
+        text.to_string()
+    }
+}
+
 /// Longest header value the popup shows; a CSP can run to kilobytes.
 const MAX_HEADER_VALUE: usize = 300;
 
@@ -367,10 +376,8 @@ fn headers_view(saved: Option<&macos::PageHeaders>, committed_url: &str) -> serd
         .map(|(name, value)| {
             let value = if name.eq_ignore_ascii_case("set-cookie") {
                 cookie_names(value)
-            } else if value.chars().count() > MAX_HEADER_VALUE {
-                value.chars().take(MAX_HEADER_VALUE).chain(['…']).collect()
             } else {
-                value.clone()
+                clip(value, MAX_HEADER_VALUE)
             };
             (name.to_lowercase(), value)
         })
@@ -389,13 +396,7 @@ fn redirects_view(chain: &[String], committed_url: &str) -> serde_json::Value {
     }
     let hops: Vec<String> = chain
         .iter()
-        .map(|url| {
-            if url.chars().count() > MAX_REDIRECT_URL {
-                url.chars().take(MAX_REDIRECT_URL).chain(['…']).collect()
-            } else {
-                url.clone()
-            }
-        })
+        .map(|url| clip(url, MAX_REDIRECT_URL))
         .collect();
     serde_json::json!({ "hops": hops })
 }
@@ -404,14 +405,6 @@ fn redirects_view(chain: &[String], committed_url: &str) -> serde_json::Value {
 const MAX_DNS_NAMES: usize = 20;
 /// Longest subject or name the popup shows.
 const MAX_CERT_TEXT: usize = 200;
-
-fn clip(text: &str) -> String {
-    if text.chars().count() > MAX_CERT_TEXT {
-        text.chars().take(MAX_CERT_TEXT).chain(['…']).collect()
-    } else {
-        text.to_string()
-    }
-}
 
 /// What `g s` shows for the page committed at `committed_url`, `now` in unix seconds.
 fn certificate_view(
@@ -448,7 +441,7 @@ fn certificate_view(
             };
             serde_json::json!({
                 "role": role,
-                "subject": clip(&cert.subject),
+                "subject": clip(&cert.subject, MAX_CERT_TEXT),
                 "self_issued": cert.self_issued,
                 "from": cert.not_before,
                 "to": cert.not_after,
@@ -460,7 +453,7 @@ fn certificate_view(
         .dns_names
         .iter()
         .take(MAX_DNS_NAMES)
-        .map(|n| clip(n))
+        .map(|n| clip(n, MAX_CERT_TEXT))
         .collect();
     if trust.dns_names.len() > MAX_DNS_NAMES {
         names.push(format!("… {} more", trust.dns_names.len() - MAX_DNS_NAMES));
@@ -471,7 +464,7 @@ fn certificate_view(
         None => "not evaluated",
     };
     serde_json::json!({
-        "host": clip(host),
+        "host": clip(host, MAX_CERT_TEXT),
         "verdict": verdict,
         "secure": trust.only_secure_content,
         "certs": certs,
