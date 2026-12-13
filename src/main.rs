@@ -1003,8 +1003,9 @@ impl Browser {
             .cmdline
             .set_bounds(cmdline_bounds(&self.window, self.cmdline_rows));
         let js = format!(
-            "showCompletions({})",
-            serde_json::to_string(&items).unwrap()
+            "showCompletions({}, {})",
+            serde_json::to_string(&items).unwrap(),
+            serde_json::to_string(text).unwrap()
         );
         let _ = self.cmdline.evaluate_script(&js);
     }

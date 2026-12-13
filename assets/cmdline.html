@@ -73,7 +73,9 @@
     if (item.tab != null) send({ cmd: "switch_tab", tab: item.tab });
     else send({ cmd: "submit", text: item.url });
   };
-  window.showCompletions = (list) => {
+  // Replies can trail the typing; one for an older query is stale.
+  window.showCompletions = (list, query) => {
+    if (query !== typed) return;
     items = list;
     sel = -1;
     render();
@@ -92,6 +94,8 @@
   };
   q.addEventListener("input", () => {
     typed = q.value;
+    sel = -1;
+    render();
     showEngine();
     send({ cmd: "complete", text: q.value });
   });
