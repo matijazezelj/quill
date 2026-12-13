@@ -53,11 +53,9 @@ enum UserEvent {
     },
     DownloadStarted {
         tab: u64,
-        url: String,
-        path: PathBuf,
     },
     DownloadDone {
-        url: String,
+        path: PathBuf,
         ok: bool,
     },
     /// Clears a finished download's result, unless the status changed since.
@@ -588,11 +586,9 @@ struct Browser {
     cmdline_rows: usize,
     history: history::History,
     session_path: PathBuf,
-    downloads_dir: PathBuf,
-    /// In-progress downloads: (source URL, destination).
-    downloads: Vec<(String, PathBuf)>,
-    /// Destinations still being written, shared with every tab's download handler.
+    /// Destinations of the downloads in progress, oldest first.
     in_flight: Rc<RefCell<Vec<PathBuf>>>,
+    downloads: macos::Downloads,
     download_status: String,
     /// Installed block lists: (identifier without the allowlist tag, file).
     blocklists: Vec<(String, PathBuf)>,
@@ -641,6 +637,31 @@ impl Browser {
             },
         )
         .expect("cannot create command line");
+        let downloads_dir = directories::UserDirs::new()
+            .and_then(|d| d.download_dir().map(Path::to_path_buf))
+            .unwrap_or_else(|| fail("no Downloads folder"));
+        let in_flight: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
+        let (taken, p1, p2) = (in_flight.clone(), proxy.clone(), proxy.clone());
+        let downloads = macos::downloads(
+            move |tab, url, name| {
+                let path = downloads_dir.join(name);
+                if !downloads::is_safe_destination(&path, &downloads_dir) {
+                    eprintln!(
+                        "{APP_NAME}: refused download of {url} to {}",
+                        path.display()
+                    );
+                    return None;
+                }
+                let mut taken = taken.borrow_mut();
+                let path = downloads::unique_destination(&path, &taken);
+                taken.push(path.clone());
+                let _ = p1.send_event(UserEvent::DownloadStarted { tab });
+                Some(path)
+            },
+            move |path, ok| {
+                let _ = p2.send_event(UserEvent::DownloadDone { path, ok });
+            },
+        );
         Browser {
             window,
             proxy,
@@ -657,11 +678,8 @@ impl Browser {
             cmdline_rows: 0,
             history,
             session_path,
-            downloads_dir: directories::UserDirs::new()
-                .and_then(|d| d.download_dir().map(Path::to_path_buf))
-                .unwrap_or_else(|| fail("no Downloads folder")),
-            downloads: Vec::new(),
-            in_flight: Rc::default(),
+            in_flight,
+            downloads,
             download_status: String::new(),
             blocklists,
             rule_lists: Vec::new(),
@@ -677,17 +695,13 @@ impl Browser {
     fn build_tab(&mut self, url: &str) -> Tab {
         let id = self.next_id;
         self.next_id += 1;
-        let (p1, p2, p3, p4, p5, p6, p7) = (
-            self.proxy.clone(),
-            self.proxy.clone(),
+        let (p1, p2, p3, p4, p5) = (
             self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
         );
-        let downloads_dir = self.downloads_dir.clone();
-        let in_flight = self.in_flight.clone();
         let (config, content) = macos::tab_configuration(DATA_STORE_ID, INJECT_JS, move |msg| {
             let _ = p1.send_event(UserEvent::Page { tab: id, msg });
         });
@@ -708,25 +722,10 @@ impl Browser {
                 let _ = p4.send_event(UserEvent::NewWindow { tab: id, url });
                 NewWindowResponse::Deny
             })
-            // wry picks ~/Downloads/<suggested name> and never overwrites.
-            .with_download_started_handler(move |url, path| {
-                if !downloads::is_safe_destination(path, &downloads_dir) {
-                    eprintln!("{APP_NAME}: refused download to {}", path.display());
-                    return false;
-                }
-                let mut taken = in_flight.borrow_mut();
-                *path = downloads::unique_destination(path, &taken);
-                taken.push(path.clone());
-                let _ = p5.send_event(UserEvent::DownloadStarted {
-                    tab: id,
-                    url,
-                    path: path.clone(),
-                });
-                true
-            })
-            .with_download_completed_handler(move |url, _, ok| {
-                let _ = p6.send_event(UserEvent::DownloadDone { url, ok });
-            })
+            // Having a handler makes wry turn attachments into downloads; the
+            // navigation guard then hands them to `self.downloads`, so wry's own
+            // download delegate never sees one, and would refuse it if it did.
+            .with_download_started_handler(|_, _| false)
             .with_document_title_changed_handler(move |title| {
                 let _ = p2.send_event(UserEvent::Title { tab: id, title });
             })
@@ -745,10 +744,12 @@ impl Browser {
             navigation_verdict,
             headers.clone(),
             redirects.clone(),
+            &self.downloads,
+            id,
         );
         macos::set_rule_lists(&content, &self.rule_lists);
         let url_watch = macos::watch_url(&webview.webview(), move |url| {
-            let _ = p7.send_event(UserEvent::UrlChanged { tab: id, url });
+            let _ = p5.send_event(UserEvent::UrlChanged { tab: id, url });
         });
         Tab {
             id,
@@ -1128,14 +1129,18 @@ impl Browser {
     }
 
     fn update_download_status(&mut self) {
-        if let Some((_, path)) = self.downloads.last() {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let more = self.downloads.len() - 1;
-            self.download_status = if more > 0 {
-                format!("↓ {name} (+{more})")
-            } else {
-                format!("↓ {name}")
-            };
+        let status = {
+            let in_flight = self.in_flight.borrow();
+            in_flight.last().map(|path| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                match in_flight.len() - 1 {
+                    0 => format!("↓ {name}"),
+                    more => format!("↓ {name} (+{more})"),
+                }
+            })
+        };
+        if let Some(status) = status {
+            self.download_status = status;
             self.download_generation += 1;
         }
         self.refresh_chrome();
@@ -1396,7 +1401,7 @@ impl Browser {
             }
             UserEvent::Quit => return false,
             UserEvent::RulesReady => self.rules_ready(),
-            UserEvent::DownloadStarted { tab, url, path } => {
+            UserEvent::DownloadStarted { tab } => {
                 // The navigation became a download and never committed, so the tab
                 // still shows its previous page; don't save the download URL as its URL.
                 if let Some(i) = self.index_of(tab) {
@@ -1407,36 +1412,31 @@ impl Browser {
                         .url()
                         .unwrap_or_else(|_| tab.committed_url.clone());
                 }
-                self.downloads.push((url, path));
                 self.update_download_status();
             }
-            UserEvent::DownloadDone { url, ok } => {
-                if let Some(i) = self.downloads.iter().position(|(u, _)| *u == url) {
-                    let (_, path) = self.downloads.remove(i);
-                    self.in_flight.borrow_mut().retain(|p| *p != path);
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    if ok {
-                        downloads::quarantine(&path);
-                        self.download_status = format!("✓ {name}");
-                    } else {
-                        eprintln!("{APP_NAME}: download failed: {url}");
-                        self.download_status = format!("✗ {name}");
-                    }
-                    self.download_generation += 1;
-                    if self.downloads.is_empty() {
-                        let (proxy, generation) = (self.proxy.clone(), self.download_generation);
-                        std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_secs(5));
-                            let _ = proxy.send_event(UserEvent::ClearDownloadStatus(generation));
-                        });
-                        self.refresh_chrome();
-                    } else {
-                        self.update_download_status();
-                    }
+            UserEvent::DownloadDone { path, ok } => {
+                self.in_flight.borrow_mut().retain(|p| *p != path);
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                if ok {
+                    downloads::quarantine(&path);
+                    self.download_status = format!("✓ {name}");
+                } else {
+                    self.download_status = format!("✗ {name}");
+                }
+                self.download_generation += 1;
+                if self.in_flight.borrow().is_empty() {
+                    let (proxy, generation) = (self.proxy.clone(), self.download_generation);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                        let _ = proxy.send_event(UserEvent::ClearDownloadStatus(generation));
+                    });
+                    self.refresh_chrome();
+                } else {
+                    self.update_download_status();
                 }
             }
             UserEvent::ClearDownloadStatus(generation) => {
-                if generation == self.download_generation && self.downloads.is_empty() {
+                if generation == self.download_generation && self.in_flight.borrow().is_empty() {
                     self.download_status.clear();
                     self.refresh_chrome();
                 }

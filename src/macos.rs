@@ -7,6 +7,8 @@
 //! A navigation guard in front of wry's delegate applies quill's per-frame
 //! URL policy, which wry's URL-only handler can't express, and keeps the
 //! headers and server redirect chain of the response each tab last showed.
+//! It also hands every download to quill's own download delegate, which
+//! outlives the tab and tells downloads apart by their WKDownload object.
 //!
 //! `page_trust` reads the certificate chain WebKit checked for the page a
 //! tab shows, turned into plain Rust values.
@@ -16,6 +18,7 @@
 
 use std::cell::RefCell;
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
@@ -25,19 +28,20 @@ use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{DeclaredClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_core_foundation::{CFArray, CFDate, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSKeyValueChangeKey,
-    NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
-    NSURL, NSURLResponse, NSUUID,
+    MainThreadMarker, NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse,
+    NSKeyValueChangeKey, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration,
+    NSObjectProtocol, NSString, NSURL, NSURLResponse, NSUUID,
 };
 use objc2_security::{
     SecCertificate, SecTrustResultType, kSecOIDSubjectAltName, kSecPropertyKeyLabel,
     kSecPropertyKeyValue,
 };
 use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigation, WKNavigationAction,
-    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler, WKUserContentController,
-    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKDownload, WKDownloadDelegate,
+    WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+    WKNavigationResponse, WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler,
+    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 const WORLD_NAME: &str = "quill";
@@ -123,6 +127,8 @@ struct GuardIvars {
     headers: HeadersSlot,
     pending: RefCell<Option<PendingChain>>,
     redirects: RedirectsSlot,
+    downloads: Retained<DownloadDelegate>,
+    tab: u64,
 }
 
 /// Whether Foundation can parse `url`: wry unwraps `NSURL::URLWithString` when
@@ -276,8 +282,159 @@ define_class!(
                     )
             }
         }
+
+        // wry still decides what becomes a download, but its download delegate
+        // lives and dies with the tab, so quill's takes each download over here.
+        #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+        fn action_became_download(
+            &self,
+            _web_view: &WKWebView,
+            _action: &WKNavigationAction,
+            download: &WKDownload,
+        ) {
+            self.ivars().downloads.adopt(download, self.ivars().tab);
+        }
+
+        #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+        fn response_became_download(
+            &self,
+            _web_view: &WKWebView,
+            _response: &WKNavigationResponse,
+            download: &WKDownload,
+        ) {
+            self.ivars().downloads.adopt(download, self.ivars().tab);
+        }
     }
 );
+
+struct Download {
+    // Retained so the identity check can't match a new object at a freed address.
+    download: Retained<WKDownload>,
+    tab: u64,
+    /// Set once quill accepted a destination.
+    path: Option<PathBuf>,
+}
+
+/// (tab, source URL, suggested name) -> destination, or `None` to refuse.
+type Decide = Box<dyn Fn(u64, String, String) -> Option<PathBuf>>;
+
+struct DownloadIvars {
+    decide: Decide,
+    /// (destination, finished): called once for each accepted download.
+    done: Box<dyn Fn(PathBuf, bool)>,
+    active: RefCell<Vec<Download>>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = DownloadIvars]
+    struct DownloadDelegate;
+
+    unsafe impl NSObjectProtocol for DownloadDelegate {}
+
+    unsafe impl WKDownloadDelegate for DownloadDelegate {
+        #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
+        fn decide_destination(
+            &self,
+            download: &WKDownload,
+            _response: &NSURLResponse,
+            suggested_filename: &NSString,
+            handler: &DynBlock<dyn Fn(*mut NSURL)>,
+        ) {
+            let Some(i) = self.find(download) else {
+                handler.call((ptr::null_mut(),));
+                return;
+            };
+            let tab = self.ivars().active.borrow()[i].tab;
+            // SAFETY: plain getters on a live download, on the main thread.
+            let url = unsafe { download.originalRequest() }
+                .and_then(|r| r.URL())
+                .and_then(|u| u.absoluteString())
+                .map_or_else(String::new, |u| u.to_string());
+            match (self.ivars().decide)(tab, url, suggested_filename.to_string()) {
+                Some(path) => {
+                    let file = NSURL::fileURLWithPath_isDirectory(
+                        &NSString::from_str(&path.to_string_lossy()),
+                        false,
+                    );
+                    self.ivars().active.borrow_mut()[i].path = Some(path);
+                    handler.call((Retained::as_ptr(&file) as *mut NSURL,));
+                }
+                None => {
+                    // Forgotten here, so its failure can't be taken for another download's.
+                    self.ivars().active.borrow_mut().remove(i);
+                    handler.call((ptr::null_mut(),));
+                }
+            }
+        }
+
+        #[unsafe(method(downloadDidFinish:))]
+        fn did_finish(&self, download: &WKDownload) {
+            self.end(download, true);
+        }
+
+        #[unsafe(method(download:didFailWithError:resumeData:))]
+        fn did_fail(&self, download: &WKDownload, error: &NSError, _resume_data: Option<&NSData>) {
+            if let Some(path) = self.end(download, false) {
+                eprintln!(
+                    "quill: download to {} failed: {}",
+                    path.display(),
+                    error.localizedDescription()
+                );
+            }
+        }
+    }
+);
+
+impl DownloadDelegate {
+    fn find(&self, download: &WKDownload) -> Option<usize> {
+        self.ivars()
+            .active
+            .borrow()
+            .iter()
+            .position(|d| ptr::eq(&*d.download, download))
+    }
+
+    fn adopt(&self, download: &WKDownload, tab: u64) {
+        self.ivars().active.borrow_mut().push(Download {
+            download: download.retain(),
+            tab,
+            path: None,
+        });
+        // SAFETY: on the main thread with a live download. The delegate is
+        // weak; quill keeps this one for as long as it runs.
+        unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
+    }
+
+    /// Returns the destination when quill had accepted the download.
+    fn end(&self, download: &WKDownload, finished: bool) -> Option<PathBuf> {
+        let i = self.find(download)?;
+        let path = self.ivars().active.borrow_mut().remove(i).path?;
+        (self.ivars().done)(path.clone(), finished);
+        Some(path)
+    }
+}
+
+/// Quill's download delegate, shared by every tab. Must live as long as quill:
+/// downloads only hold it weakly, and they outlive the tab that started them.
+pub struct Downloads(Retained<DownloadDelegate>);
+
+/// `decide(tab, url, suggested name)` picks each download's destination or
+/// refuses it; `done(destination, finished)` reports how an accepted one ended.
+pub fn downloads(
+    decide: impl Fn(u64, String, String) -> Option<PathBuf> + 'static,
+    done: impl Fn(PathBuf, bool) + 'static,
+) -> Downloads {
+    let mtm = MainThreadMarker::new().expect("downloads off the main thread");
+    let delegate = mtm.alloc::<DownloadDelegate>().set_ivars(DownloadIvars {
+        decide: Box::new(decide),
+        done: Box::new(done),
+        active: RefCell::new(Vec::new()),
+    });
+    // SAFETY: plain NSObject init of a freshly allocated object.
+    Downloads(unsafe { msg_send![super(delegate), init] })
+}
 
 fn page_headers(url: String, response: Retained<NSURLResponse>) -> Option<PageHeaders> {
     let response = response.downcast::<NSHTTPURLResponse>().ok()?;
@@ -378,12 +535,15 @@ pub fn watch_url(web_view: &WKWebView, on_change: impl Fn(String) + 'static) -> 
 pub type NavGuard = Retained<NSObject>;
 
 /// Puts `policy` in front of the navigation delegate wry gave `web_view`,
-/// and keeps the headers and redirect chain of each page it shows.
+/// keeps the headers and redirect chain of each page it shows, and hands the
+/// downloads it starts to `downloads` as tab `tab`'s.
 pub fn guard_navigation(
     web_view: &WKWebView,
     policy: impl Fn(&str, Target) -> Verdict + 'static,
     headers: HeadersSlot,
     redirects: RedirectsSlot,
+    downloads: &Downloads,
+    tab: u64,
 ) -> NavGuard {
     let mtm = MainThreadMarker::new().expect("navigation guard off the main thread");
     // SAFETY: on the main thread with a live web view; wry sets its delegate
@@ -398,6 +558,8 @@ pub fn guard_navigation(
             headers,
             pending: RefCell::new(None),
             redirects,
+            downloads: downloads.0.clone(),
+            tab,
         });
         let guard: Retained<NavigationGuard> = msg_send![super(guard), init];
         web_view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*guard)));

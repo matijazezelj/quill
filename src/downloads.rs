@@ -16,9 +16,9 @@ pub fn is_safe_destination(path: &Path, downloads: &Path) -> bool {
     plain_name && path.parent() == Some(downloads)
 }
 
-/// wry only checks the disk for name clashes, so two downloads of the same
-/// name started together would get the same file. Also skip names still in
-/// flight, using the same " (n)" suffix wry adds.
+/// Two downloads of the same name started together would get the same file
+/// if only the disk were checked, so names still in flight are skipped too.
+/// The " (n)" suffix is the one wry uses.
 pub fn unique_destination(path: &Path, in_flight: &[PathBuf]) -> PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let (base, ext) = match name.split_once('.') {
@@ -91,7 +91,7 @@ mod tests {
         assert!(!is_safe_destination(Path::new("/Users/me/Downloads"), dl));
     }
 
-    /// wry pushes the page's suggested name onto the downloads folder.
+    /// quill pushes the page's suggested name onto the downloads folder.
     #[test]
     fn suggested_names_stay_in_downloads() {
         let dl = Path::new("/Users/me/Downloads");
