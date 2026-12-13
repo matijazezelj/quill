@@ -1,6 +1,10 @@
 # Pushing a tag vX.Y.Z builds quill.app on GitHub's runner, attests the zip's build
 # provenance and publishes it as a release. Verify a download with:
 #   gh attestation verify quill-X.Y.Z-macos-arm64.zip -R matijazezelj/quill
+#
+# The build (cargo and every crate's build script) runs in a job with read-only
+# permissions. Only the publish job, which runs no project code, can write
+# the release and sign the attestation; it checks the zip's digest first.
 name: release
 
 on:
@@ -10,8 +14,47 @@ on:
 permissions: {}
 
 jobs:
-  release:
+  build:
     runs-on: macos-15
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.zip.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
+
+      - name: Check
+        run: |
+          rustup component add clippy rustfmt
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: Build and zip
+        id: zip
+        run: |
+          scripts/bundle.sh
+          zip="quill-${GITHUB_REF_NAME#v}-macos-arm64.zip"
+          ditto -c -k --keepParent target/release/quill.app "$zip"
+          echo "sha256=$(shasum -a 256 "$zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zip
+          path: quill-*-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
@@ -23,22 +66,17 @@ jobs:
           # Full history and tags, for the changelog.
           fetch-depth: 0
 
-      - name: Tag matches Cargo.toml
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zip
 
-      - name: Check
+      - name: Zip is the one the build made
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
         run: |
-          rustup component add clippy rustfmt
-          cargo fmt --check
-          cargo clippy --locked -- -D warnings
-          cargo test --locked
-
-      - name: Build and zip
-        run: |
-          scripts/bundle.sh
-          ditto -c -k --keepParent target/release/quill.app "quill-${GITHUB_REF_NAME#v}-macos-arm64.zip"
+          zip="quill-${GITHUB_REF_NAME#v}-macos-arm64.zip"
+          actual=$(sha256sum "$zip" | cut -d' ' -f1)
+          [ -n "$EXPECTED" ] && [ "$actual" = "$EXPECTED" ] || { echo "digest $actual, build said $EXPECTED"; exit 1; }
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
