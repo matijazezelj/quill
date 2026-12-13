@@ -91,6 +91,14 @@
     return el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable;
   };
 
+  // A constructed sheet, not a <style> element: a page's CSP (style-src)
+  // blocks inline <style> even in quill's world, but not adopted sheets.
+  const sheet = (css) => {
+    const s = new CSSStyleSheet();
+    s.replaceSync(css);
+    return s;
+  };
+
   let mode = "normal";
   const setMode = (next) => {
     if (next === mode) return;
@@ -281,13 +289,11 @@
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
     const shadow = host.attachShadow({ mode: "closed" });
-    const style = document.createElement("style");
-    style.textContent = `
+    shadow.adoptedStyleSheets = [sheet(`
       .hint { position: fixed; padding: 0 3px; border-radius: 3px;
         background: #ffd84d; color: #000; border: 1px solid #c9a400;
         font: bold 11px/14px ui-monospace, Menlo, monospace; text-transform: uppercase; }
-      .typed { color: #a07800; }`;
-    shadow.appendChild(style);
+      .typed { color: #a07800; }`)];
 
     const labels = makeLabels(targets.length);
     const items = targets.map(({ el, rect }, i) => {
@@ -373,15 +379,14 @@
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;";
     const shadow = host.attachShadow({ mode: "closed" });
-    const style = document.createElement("style");
-    style.textContent = `
+    shadow.adoptedStyleSheets = [sheet(`
       .box { background: #1e1e1e; color: #e6e6e6; border: 1px solid #444; border-radius: 6px;
         padding: 8px 12px; font: 13px/20px ui-monospace, Menlo, monospace;
         box-shadow: 0 4px 16px rgba(0,0,0,.4);
         max-width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: hidden; }
       .title { color: #9a9a9a; margin-bottom: 4px; }
       .row { display: flex; gap: 1ch; overflow-wrap: anywhere; }
-      .key { color: #7fb4ff; min-width: 3ch; white-space: pre; flex-shrink: 0; }`;
+      .key { color: #7fb4ff; min-width: 3ch; white-space: pre; flex-shrink: 0; }`)];
     const box = document.createElement("div");
     box.className = "box";
     const head = document.createElement("div");
@@ -397,7 +402,7 @@
       row.append(key, desc);
       box.appendChild(row);
     }
-    shadow.append(style, box);
+    shadow.append(box);
     document.documentElement.appendChild(host);
     popup = host;
   };
