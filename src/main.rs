@@ -77,6 +77,11 @@ enum UserEvent {
         tab: u64,
         url: String,
     },
+    /// The web view's URL changed, same-document navigations included.
+    UrlChanged {
+        tab: u64,
+        url: String,
+    },
     NewWindow {
         tab: u64,
         url: String,
@@ -530,6 +535,8 @@ fn build_ui_webview(
 
 struct Tab {
     id: u64,
+    /// Declared before `webview` so it stops observing before the web view goes.
+    _url_watch: macos::UrlWatch,
     webview: WebView,
     /// Declared after `webview` so it's dropped after it.
     _nav_guard: macos::NavGuard,
@@ -667,7 +674,8 @@ impl Browser {
     fn build_tab(&mut self, url: &str) -> Tab {
         let id = self.next_id;
         self.next_id += 1;
-        let (p1, p2, p3, p4, p5, p6) = (
+        let (p1, p2, p3, p4, p5, p6, p7) = (
+            self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
@@ -736,8 +744,12 @@ impl Browser {
             redirects.clone(),
         );
         macos::set_rule_lists(&content, &self.rule_lists);
+        let url_watch = macos::watch_url(&webview.webview(), move |url| {
+            let _ = p7.send_event(UserEvent::UrlChanged { tab: id, url });
+        });
         Tab {
             id,
+            _url_watch: url_watch,
             webview,
             _nav_guard: nav_guard,
             headers,
@@ -1383,7 +1395,10 @@ impl Browser {
                 if let Some(i) = self.index_of(tab) {
                     let tab = &mut self.tabs[i];
                     tab.pending_url = None;
-                    tab.url = tab.committed_url.clone();
+                    tab.url = tab
+                        .webview
+                        .url()
+                        .unwrap_or_else(|_| tab.committed_url.clone());
                 }
                 self.downloads.push((url, path));
                 self.update_download_status();
@@ -1417,6 +1432,24 @@ impl Browser {
                 if generation == self.download_generation && self.downloads.is_empty() {
                     self.download_status.clear();
                     self.refresh_chrome();
+                }
+            }
+            UserEvent::UrlChanged { tab, url } => {
+                if let Some(i) = self.index_of(tab) {
+                    let tab = &mut self.tabs[i];
+                    // Until its first load starts, a tab keeps the URL it's about to load,
+                    // and if that load fails WebKit falls back to about:blank: keep the
+                    // URL it tried, so the session doesn't lose it.
+                    let failed_first_load = url == START_URL && tab.committed_url == START_URL;
+                    if tab.blank_ready
+                        && !tab.lazy
+                        && tab.pending_url.is_none()
+                        && !failed_first_load
+                        && tab.url != url
+                    {
+                        tab.url = url;
+                        self.refresh_chrome();
+                    }
                 }
             }
             UserEvent::NewWindow { tab, url } => {

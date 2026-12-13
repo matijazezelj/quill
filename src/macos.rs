@@ -15,6 +15,7 @@
 //! store so a list is only compiled again when it changes.
 
 use std::cell::RefCell;
+use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
@@ -24,8 +25,9 @@ use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{DeclaredClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_core_foundation::{CFArray, CFDate, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString, NSURL,
-    NSURLResponse, NSUUID,
+    MainThreadMarker, NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSKeyValueChangeKey,
+    NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
+    NSURL, NSURLResponse, NSUUID,
 };
 use objc2_security::{
     SecCertificate, SecTrustResultType, kSecOIDSubjectAltName, kSecPropertyKeyLabel,
@@ -294,6 +296,82 @@ fn page_headers(url: String, response: Retained<NSURLResponse>) -> Option<PageHe
         status: response.statusCode(),
         headers,
     })
+}
+
+struct UrlObserverIvars {
+    on_change: Box<dyn Fn(String)>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = UrlObserverIvars]
+    struct UrlObserver;
+
+    unsafe impl NSObjectProtocol for UrlObserver {}
+
+    impl UrlObserver {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe(
+            &self,
+            _key_path: Option<&NSString>,
+            object: Option<&AnyObject>,
+            _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>,
+            _context: *mut c_void,
+        ) {
+            if let Some(url) = object
+                .and_then(|o| o.downcast_ref::<WKWebView>())
+                .and_then(web_view_url)
+            {
+                (self.ivars().on_change)(url);
+            }
+        }
+    }
+);
+
+const URL_KEY_PATH: &str = "URL";
+
+/// Stops observing when dropped, which must happen before its web view goes away.
+pub struct UrlWatch {
+    web_view: Retained<WKWebView>,
+    observer: Retained<UrlObserver>,
+}
+
+impl Drop for UrlWatch {
+    fn drop(&mut self) {
+        // SAFETY: on the main thread (the web view is main-thread only), removing
+        // the registration `watch_url` made, with the same observer and key path.
+        unsafe {
+            self.web_view
+                .removeObserver_forKeyPath(&self.observer, &NSString::from_str(URL_KEY_PATH))
+        };
+    }
+}
+
+/// Calls `on_change` with the web view's URL whenever it changes. Unlike the
+/// navigation delegate this also sees same-document changes: pushState,
+/// replaceState and fragments, which single-page apps use to navigate.
+pub fn watch_url(web_view: &WKWebView, on_change: impl Fn(String) + 'static) -> UrlWatch {
+    let mtm = MainThreadMarker::new().expect("URL watch off the main thread");
+    let observer = mtm.alloc::<UrlObserver>().set_ivars(UrlObserverIvars {
+        on_change: Box::new(on_change),
+    });
+    // SAFETY: plain NSObject init of a freshly allocated object.
+    let observer: Retained<UrlObserver> = unsafe { msg_send![super(observer), init] };
+    // SAFETY: on the main thread with a live web view, whose URL property is
+    // KVO-compliant; `UrlWatch` keeps both alive until it unregisters.
+    unsafe {
+        web_view.addObserver_forKeyPath_options_context(
+            &observer,
+            &NSString::from_str(URL_KEY_PATH),
+            NSKeyValueObservingOptions::empty(),
+            ptr::null_mut(),
+        )
+    };
+    UrlWatch {
+        web_view: web_view.retain(),
+        observer,
+    }
 }
 
 /// Must outlive its web view, which only holds it weakly.

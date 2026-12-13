@@ -127,7 +127,7 @@ Engines are set in `~/Library/Application Support/quill/config.json`, read once 
 
 ## Session
 
-Open tabs (URL and title) and the active tab are saved to `session.json` after every change, so a crash loses nothing, and restored on launch. A saved URL that is no longer allowed or can't be parsed is dropped. Only the active tab loads at startup; the others load when you first switch to them. Closing the last tab clears the session; Cmd-Q keeps it. `quill <url>` restores the session and opens the URL in a new tab. Per-tab back/forward history is not restored.
+Open tabs (URL and title) and the active tab are saved to `session.json` after every change, so a crash loses nothing, and restored on launch. The URL follows the page, also when a single-page app changes it without loading (`history.pushState`, `#fragment`); the tab strip and `list_tabs` show the same. A saved URL that is no longer allowed or can't be parsed is dropped. Only the active tab loads at startup; the others load when you first switch to them. Closing the last tab clears the session; Cmd-Q keeps it. `quill <url>` restores the session and opens the URL in a new tab. Per-tab back/forward history is not restored.
 
 ## Downloads
 
