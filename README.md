@@ -10,7 +10,7 @@ Feature overview: https://matijazezelj.github.io/quill/
     cargo run
     cargo run -- example.com     # optional start URL; https:// added when no scheme
 
-Requires macOS 14+ (named persistent WebKit data store).
+Requires macOS 15+ (the certificate popup, `g s`, uses Security APIs added in macOS 15).
 
 ## App bundle
 

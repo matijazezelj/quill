@@ -59,7 +59,7 @@ jobs:
           "
           fi
           cat > notes.md <<NOTES
-          quill $version for Apple silicon, macOS 14 or later. See the [feature overview](https://matijazezelj.github.io/quill/) and the [README](https://github.com/$GITHUB_REPOSITORY#readme).
+          quill $version for Apple silicon, macOS 15 or later. See the [feature overview](https://matijazezelj.github.io/quill/) and the [README](https://github.com/$GITHUB_REPOSITORY#readme).
 
           $changes
 
