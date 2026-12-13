@@ -97,7 +97,7 @@ footer{color:var(--soft);font-size:14px}
       <div class="logo" aria-hidden="true">q</div>
       <h1>quill: a browser you drive from the keyboard</h1>
       <p>A small macOS browser in Rust on Apple's WebKit. Vim-style keys, link hints, a Space leader menu, ad and tracker blocking, and a local socket that Raycast uses to search your tabs and history.</p>
-      <div class="tags"><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Rust + WKWebView</span><span>~3,400 lines of Rust</span><span>Default-browser capable</span></div>
+      <div class="tags"><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Rust + WKWebView</span><span>~3,900 lines of Rust</span><span>32 MB app, 3.9 MB download</span><span>Default-browser capable</span></div>
     </div>
     <div>
       <div class="win" role="img" aria-label="Mock-up of the quill window showing link hints on a page and the Space leader popup">
@@ -127,7 +127,7 @@ footer{color:var(--soft);font-size:14px}
 </header>
 
 <nav class="jump scroll" aria-label="Sections">
-  <a href="#demo">Demo</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#memory">Memory</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
+  <a href="#demo">Demo</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#memory">Size &amp; memory</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
 </nav>
 
 <section class="band" id="demo">
@@ -169,10 +169,14 @@ footer{color:var(--soft);font-size:14px}
 
 <section class="band" id="memory">
   <div class="wrap">
-    <h2>Ad blocking on, and still lighter than qutebrowser in this test</h2>
+    <h2>Small on disk, and lighter than qutebrowser in this test</h2>
     <p>The same five public pages open in five tabs, measured 30 seconds after loading. The figure is the memory footprint (what Activity Monitor calls Memory) summed over the browser and all its helper processes, median of three samples.</p>
     <div class="bars" id="membars"></div>
     <p class="note2">Measured 12 December 2026 on a MacBook Pro (M3 Pro, 36 GB), macOS 27.3. Pages: Wikipedia (Rust), Hacker News, a GitHub repository, MDN (HTML) and The Guardian. qutebrowser ran in a fresh profile, where its ad blocker has no lists yet. Safari wasn't measured, because it would have run with the tester's own windows and extensions. Energy use hasn't been measured yet.</p>
+    <h3 style="margin-top:28px">On disk</h3>
+    <p>quill.app is 32 MB, and most of it is the block lists. The download is a 3.9 MB zip. WebKit and the Security framework come with macOS, so the quill binary is only 4.6 MB: about 3,900 lines of Rust and 950 of JavaScript and HTML.</p>
+    <div class="bars" id="diskbars"></div>
+    <p class="note2">quill 0.2.0, December 2026. The browser's own data (history, session, settings) is a few dozen KB; WebKit's cache and site data come on top, as for any browser.</p>
   </div>
 </section>
 
@@ -204,13 +208,14 @@ footer{color:var(--soft);font-size:14px}
   <div class="wrap">
     <h2>What it doesn't do yet</h2>
     <div class="limits"><ul id="limitlist"></ul></div>
-    <div class="stack-line"><code>wry 0.58</code><code>tao 0.38</code><code>muda</code><code>tokio</code><code>rusqlite</code><code>objc2-web-kit</code><code>@raycast/api</code></div>
+    <div class="stack-line"><code>wry 0.58</code><code>tao 0.38</code><code>muda</code><code>tokio</code><code>rusqlite</code><code>objc2-web-kit</code><code>objc2-security</code><code>@raycast/api</code></div>
   </div>
 </section>
 
 <section class="band alt" id="install">
   <div class="wrap">
-    <h2>Build it yourself</h2>
+    <h2>Download it, or build it yourself</h2>
+    <p>Each <a href="https://github.com/matijazezelj/quill/releases">release</a> has a zip of quill.app for Apple Silicon, with a changelog and the command to verify where it came from. It's signed ad hoc, not notarised, so the first launch needs right-click → Open.</p>
     <p>Needs macOS 15 or later on Apple Silicon and a Rust toolchain. The install script builds <code>quill.app</code>, signs it ad hoc and puts it in <code>~/Applications</code>, with the pinned block lists inside.</p>
     <pre style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px"><code>git clone https://github.com/matijazezelj/quill.git
 cd quill
@@ -243,10 +248,12 @@ scripts/bundle.sh install</code></pre>
   fill('features', [
     ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Keyword engines from config.json: gh tokio searches GitHub','Completes from open tabs and history, ranked by how often and recently you visited','Cmd-L / go prefill the current URL for editing']],
     ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM and same-origin iframes; F opens in a background tab']],
-    ['Tabs', ['Minimal text tab strip, click or J/K to switch','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs']],
+    ['Tabs', ['Minimal text tab strip, click or J/K to switch','SPC 1–9 jumps to a tab, SPC z back to the one you were on','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs','Tab URLs follow single-page apps (pushState, #fragments)']],
+    ['Find in page', ['/ highlights every match as you type, with a 3/17 count','Enter keeps them; n and N step through, wrapping around','Lowercase ignores case, a capital makes it exact','The query is typed in quill\'s own command line, not the page']],
+    ['Inspect a page', ['g h response headers (cookie names only, not values)','g r the redirect chain that led to the page','g d DNS, connect, TLS and response timings','g s the TLS certificate chain and whether all content is https','y p copies whatever popup you last opened']],
     ['Session', ['Tabs saved after every change, so a crash loses nothing','Restored on launch; background tabs load only when you visit them','Closing the last tab clears it, Cmd-Q keeps it']],
     ['History', ['Every committed page with its title, in local SQLite','Searchable from Raycast or the socket','Nothing else is recorded']],
-    ['Downloads', ['Straight to ~/Downloads, never overwriting','Quarantine flag set, so Gatekeeper checks them','Progress and result in the tab strip','Files a page makes itself (CSV exports, canvas images) work too']]
+    ['Downloads', ['Straight to ~/Downloads, never overwriting','Quarantine flag set, so Gatekeeper checks them','Progress and result in the tab strip','Keep going, and get flagged, after their tab is closed','Files a page makes itself (CSV exports, canvas images) work too']]
   ]);
   fill('raycastlist', [
     ['Open URL', ['URL or search as an argument or a form','Opens in a new tab and brings it to the front']],
@@ -259,18 +266,24 @@ scripts/bundle.sh install</code></pre>
     ['Logins kept', ['Cookies and site data in a persistent WebKit store','Carried over when moving from the dev binary to the app']]
   ]);
   fill('seclist', [
-    ['Isolated bridge', ['quill\'s page script runs in its own WebKit content world','Page JavaScript can\'t see it, call it or tamper with it','Fake key events from a page are ignored']],
-    ['Untrusted by default', ['Every message checked against an allowlist, with size caps','Pages load over http and https only; blob:, data: and srcdoc only inside iframes or as downloads','Background tabs can\'t send commands']],
+    ['Isolated bridge', ['quill\'s page script runs in its own WebKit content world','Page JavaScript can\'t see it, call it or tamper with it','Fake key events from a page are ignored','Keys quill acts on never reach the page, so Space doesn\'t also pause a video']],
+    ['Releases you can check', ['Built by GitHub Actions from the tagged commit, in a job without write access','Each zip carries a build provenance attestation: gh attestation verify','Block lists pinned by hash']],
+    ['Untrusted by default', ['Every message checked against an allowlist, with size caps','Pages load over http and https only; blob:, data: and srcdoc only inside iframes or as downloads','Background tabs can\'t send commands','A URL macOS can\'t parse is refused, not a crash']],
     ['Quiet about permissions', ['Camera, microphone and other permission requests are denied','Socket and data folder readable by you only','Web inspector only in debug builds']]
   ]);
   const mem = [['quill, ad blocking on', 532, 'q'], ['quill, ad blocking off', 533, 'q'], ['qutebrowser 3.7', 600, '']];
   const top = Math.max(...mem.map(m => m[1]));
+  const disk = [['quill.app', 32, 'q'], ['block lists inside', 27, ''], ['binary inside', 4.6, ''], ['download (zip)', 3.9, 'q']];
+  document.getElementById('diskbars').innerHTML = disk.map(([n, v, c]) =>
+    `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / 32 * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
   document.getElementById('membars').innerHTML = mem.map(([n, v, c]) =>
     `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / top * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
   document.getElementById('limitlist').innerHTML = [
     'No passkeys or security keys (WebAuthn): that needs Apple\'s restricted browser entitlement and a Developer ID build',
     'No password manager integration yet (planned: Vaultwarden through the bw CLI)',
-    'No find in page, bookmarks or per-site permission prompts yet',
+    'No bookmarks or per-site permission prompts yet',
+    'Find in page skips iframes, and a match split across elements (half a word in bold) isn\'t found',
+    'Downloads still running when quill quits are lost',
     'Back/forward history of a tab isn\'t restored after a restart',
     'A blocking toggle recompiles the lists, which takes a few seconds',
     'No hints inside cross-origin iframes; with focus in one, the title shows [iframe] and keys pause until you click the page'
