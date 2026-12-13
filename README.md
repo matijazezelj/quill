@@ -25,7 +25,7 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
 ## Releases
 
-Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml` runs `.github/workflows/release.yml`: it checks, builds and zips `quill.app` on GitHub's macOS runner, attests the zip's build provenance and publishes the release. To check that a download came from that workflow:
+Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml` runs `.github/workflows/release.yml`: it checks, builds and zips `quill.app` on GitHub's macOS runner, attests the zip's build provenance and publishes the release. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
     gh attestation verify quill-X.Y.Z-macos-arm64.zip -R matijazezelj/quill
 

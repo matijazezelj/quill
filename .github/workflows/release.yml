@@ -20,6 +20,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history and tags, for the changelog.
+          fetch-depth: 0
 
       - name: Tag matches Cargo.toml
         run: |
@@ -48,8 +50,18 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           lists=$(awk '$1 == "tag" {print $2}' blocklists.lock)
+          # Commit subjects since the previous tag, without version bumps.
+          changes=
+          if previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null); then
+            changes="## Changes since ${previous#v}
+
+          $(git log --no-merges --format='- %s' "$previous..HEAD" | grep -Ev '^- [0-9]+\.[0-9]+\.[0-9]+$' || true)
+          "
+          fi
           cat > notes.md <<NOTES
           quill $version for Apple silicon, macOS 14 or later. See the [feature overview](https://matijazezelj.github.io/quill/) and the [README](https://github.com/$GITHUB_REPOSITORY#readme).
+
+          $changes
 
           Built from \`$GITHUB_SHA\` by this repository's release workflow. Check that a download came from it:
 
