@@ -117,16 +117,19 @@ impl Allowlist {
     }
 
     /// Turns blocking for `site` off, or back on if it was off; returns whether it's now off.
+    /// The sites stay as they were if the file can't be written.
     pub fn toggle(&mut self, site: &str) -> std::io::Result<bool> {
+        let mut sites = self.sites.clone();
         let off = if self.covers(site) {
-            self.sites.retain(|s| !within(site, s));
+            sites.retain(|s| !within(site, s));
             false
         } else {
-            self.sites.insert(site.to_string());
+            sites.insert(site.to_string());
             true
         };
-        let text: String = self.sites.iter().map(|s| format!("{s}\n")).collect();
+        let text: String = sites.iter().map(|s| format!("{s}\n")).collect();
         std::fs::write(&self.path, text)?;
+        self.sites = sites;
         Ok(off)
     }
 }
@@ -180,6 +183,17 @@ mod tests {
         assert!(!list.toggle("news.example.com").unwrap());
         assert!(!list.covers("example.com"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_save_leaves_sites_unchanged() {
+        let path = std::env::temp_dir()
+            .join(format!("quill-missing-{}", std::process::id()))
+            .join("unblocked-sites.txt");
+        let mut list = Allowlist::load(path);
+        assert!(list.toggle("example.com").is_err());
+        assert!(!list.covers("example.com"));
+        assert_eq!(list.exception_rule(), None);
     }
 
     #[test]
