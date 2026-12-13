@@ -52,6 +52,7 @@ Normal mode is when focus isn't in a text field. Focusing a text field (by click
 | `H` / `L` | Back / forward |
 | `r` | Reload |
 | `yy` | Copy the current URL |
+| `yp` | Copy the text of the last popup you opened on the page (`gh`, `gs`, `gr`, `gd`, `?`) |
 | `gh` | Popup with the page's response headers (cookie values hidden); Esc closes it |
 | `gr` | Popup with the server redirects that led to the page, first URL to last; Esc closes it |
 | `gd` | Popup with the page's load timings: time until the request, first byte, download, dom ready, load, protocol and size |

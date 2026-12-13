@@ -28,6 +28,7 @@
     L: ["forward", { cmd: "forward" }],
     r: ["reload", { cmd: "reload" }],
     yy: ["copy URL", { cmd: "yank_url" }],
+    yp: ["copy last popup", () => copyPopup()],
     gh: ["show headers", { cmd: "show_headers" }],
     gr: ["show redirect chain", { cmd: "show_redirects" }],
     gd: ["show timings", () => showTimings()],
@@ -376,9 +377,18 @@
 
   const seqName = (keys) => (keys.startsWith(" ") ? `SPC ${keys.slice(1)}` : keys);
 
+  // Text of the last popup `yp` can copy. Key-prefix popups don't count: the
+  // `y` of `yp` itself would show one.
+  let copyable = "";
+  const MAX_COPY = 12000; // stays under quill's limit for a message, after JSON escaping
+
   // rows: [keys, description] pairs.
-  const showPopup = (title, rows) => {
+  const showPopup = (title, rows, { prefix = false } = {}) => {
     hidePopup();
+    if (!prefix) {
+      const lines = rows.map(([keys, desc]) => `${keys}  ${desc}`.trim());
+      copyable = [title.replace(/ \(Esc closes\)$/, ""), ...lines].join("\n");
+    }
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;";
     const shadow = host.attachShadow({ mode: "closed" });
@@ -416,6 +426,7 @@
       Object.entries(bindings)
         .filter(([k]) => k.length > prefix.length && k.startsWith(prefix))
         .map(([k, [desc]]) => [keyName(k.slice(prefix.length, prefix.length + 1)), desc]),
+      { prefix: true },
     );
 
   // Every binding once per action, its keys side by side ("o, SPC o").
@@ -428,6 +439,12 @@
     const rows = [...keysFor].map(([desc, keys]) => [keys.join(", "), desc]);
     const width = Math.max(...rows.map(([keys]) => keys.length));
     showPopup("all keys (Esc closes)", rows.map(([keys, desc]) => [keys.padEnd(width), desc]));
+  };
+
+  const copyPopup = () => {
+    if (!copyable) return showPopup("nothing to copy: open a popup first (gh, gs, gr, gd, ?)", [], { prefix: true });
+    send({ cmd: "copy_text", text: copyable.slice(0, MAX_COPY) });
+    showPopup("copied to clipboard", [], { prefix: true });
   };
 
   // Navigation Timing records the page's load, not the current moment.

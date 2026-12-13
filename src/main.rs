@@ -96,6 +96,7 @@ enum PageCmd {
     Forward,
     Reload,
     YankUrl,
+    CopyText { text: String },
     ToggleBlocking,
     ShowHeaders,
     ShowRedirects,
@@ -1243,6 +1244,7 @@ impl Browser {
                         let _ = webview.reload();
                     }
                     Ok(PageCmd::YankUrl) => copy_to_clipboard(&self.active_url()),
+                    Ok(PageCmd::CopyText { text }) => copy_to_clipboard(&text),
                     Ok(PageCmd::ToggleBlocking) => self.toggle_blocking(),
                     Ok(PageCmd::ShowHeaders) => {
                         let tab = &self.tabs[index];
