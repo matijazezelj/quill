@@ -21,9 +21,14 @@ export function request<T>(cmd: string, params: Record<string, unknown> = {}): P
   const id = nextId++;
   return new Promise((resolve, reject) => {
     const socket = createConnection(SOCKET);
+    // A multi-byte character can arrive split across two chunks.
+    socket.setEncoding("utf8");
     let buffer = "";
+    let settled = false;
     const fail = (error: Error) => {
       socket.destroy();
+      if (settled) return;
+      settled = true;
       reject(error);
     };
     socket.setTimeout(TIMEOUT_MS, () => fail(new Error("quill didn't answer in time")));
@@ -31,10 +36,13 @@ export function request<T>(cmd: string, params: Record<string, unknown> = {}): P
       fail(error.code === "ENOENT" || error.code === "ECONNREFUSED" ? new NotRunningError() : error),
     );
     socket.on("connect", () => socket.write(JSON.stringify({ ...params, id, cmd }) + "\n"));
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
+    socket.on("close", () => fail(new Error("quill closed the connection without answering")));
+    socket.on("data", (chunk: string) => {
+      if (settled) return;
+      buffer += chunk;
       const end = buffer.indexOf("\n");
       if (end < 0) return;
+      settled = true;
       socket.end();
       try {
         const response = JSON.parse(buffer.slice(0, end));
