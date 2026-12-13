@@ -1418,8 +1418,13 @@ impl Browser {
                 self.in_flight.borrow_mut().retain(|p| *p != path);
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 if ok {
-                    downloads::quarantine(&path);
-                    self.download_status = format!("✓ {name}");
+                    self.download_status = match downloads::quarantine(&path) {
+                        Ok(()) => format!("✓ {name}"),
+                        Err(e) => {
+                            eprintln!("{APP_NAME}: {e}");
+                            format!("✓ {name} (not quarantined)")
+                        }
+                    };
                 } else {
                     self.download_status = format!("✗ {name}");
                 }

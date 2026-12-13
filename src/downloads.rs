@@ -35,7 +35,7 @@ pub fn unique_destination(path: &Path, in_flight: &[PathBuf]) -> PathBuf {
 }
 
 /// Marks a downloaded file the way browsers do, so Gatekeeper checks it on open.
-pub fn quarantine(path: &Path) {
+pub fn quarantine(path: &Path) -> Result<(), String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -45,16 +45,17 @@ pub fn quarantine(path: &Path) {
         .arg(path)
         .status();
     match status {
-        Ok(s) if s.success() => {}
-        Ok(s) => eprintln!("quill: xattr failed for {}: {s}", path.display()),
-        Err(e) => eprintln!("quill: cannot run xattr for {}: {e}", path.display()),
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("xattr failed for {}: {s}", path.display())),
+        Err(e) => Err(format!("cannot run xattr for {}: {e}", path.display())),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_safe_destination, unique_destination};
+    use super::{is_safe_destination, quarantine, unique_destination};
     use std::path::{Path, PathBuf};
+    use std::process::Command;
 
     #[test]
     fn skips_names_in_flight() {
@@ -107,5 +108,21 @@ mod tests {
         ));
         assert!(!is_safe_destination(&dest(".zshrc"), dl));
         assert!(!is_safe_destination(&dest("a\0b.csv"), dl));
+    }
+
+    #[test]
+    fn quarantine_reports_failure() {
+        let path = std::env::temp_dir().join(format!("quill-test-{}", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        let marked = quarantine(&path);
+        let value = Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(marked, Ok(()));
+        assert!(String::from_utf8_lossy(&value.stdout).contains(";quill;"));
+        assert!(quarantine(&path).is_err());
     }
 }

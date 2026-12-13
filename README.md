@@ -131,7 +131,7 @@ Open tabs (URL and title) and the active tab are saved to `session.json` after e
 
 ## Downloads
 
-Saved to `~/Downloads` without asking, including files a page makes itself (`blob:` and `data:` links, e.g. "export CSV" or a saved canvas). An existing file is never overwritten (` (1)` is added), and the target must be a plain, visible file directly inside `~/Downloads`: a suggested name with `..`, a path, a leading dot or a NUL is refused. Finished files get the `com.apple.quarantine` flag so Gatekeeper checks them when opened. Progress and the result (`↓`, `✓`, `✗`) show at the right of the tab strip; the result clears after 5 seconds. A download carries on, and is still tracked and quarantined, after you close the tab that started it.
+Saved to `~/Downloads` without asking, including files a page makes itself (`blob:` and `data:` links, e.g. "export CSV" or a saved canvas). An existing file is never overwritten (` (1)` is added), and the target must be a plain, visible file directly inside `~/Downloads`: a suggested name with `..`, a path, a leading dot or a NUL is refused. Finished files get the `com.apple.quarantine` flag so Gatekeeper checks them when opened; if that fails, the result says `✓ name (not quarantined)`. Progress and the result (`↓`, `✓`, `✗`) show at the right of the tab strip; the result clears after 5 seconds. A download carries on, and is still tracked and quarantined, after you close the tab that started it.
 
 ## Content blocking
 
