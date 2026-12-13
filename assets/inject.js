@@ -28,6 +28,7 @@
     L: ["forward", { cmd: "forward" }],
     r: ["reload", { cmd: "reload" }],
     yy: ["copy URL", { cmd: "yank_url" }],
+    gh: ["show headers", { cmd: "show_headers" }],
     j: ["scroll down", scroll(() => 60)],
     k: ["scroll up", scroll(() => -60)],
     d: ["half page down", scroll(halfPage)],
@@ -376,10 +377,11 @@
     style.textContent = `
       .box { background: #1e1e1e; color: #e6e6e6; border: 1px solid #444; border-radius: 6px;
         padding: 8px 12px; font: 13px/20px ui-monospace, Menlo, monospace;
-        box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+        box-shadow: 0 4px 16px rgba(0,0,0,.4);
+        max-width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: hidden; }
       .title { color: #9a9a9a; margin-bottom: 4px; }
-      .row { display: flex; gap: 1ch; }
-      .key { color: #7fb4ff; min-width: 3ch; white-space: pre; }`;
+      .row { display: flex; gap: 1ch; overflow-wrap: anywhere; }
+      .key { color: #7fb4ff; min-width: 3ch; white-space: pre; flex-shrink: 0; }`;
     const box = document.createElement("div");
     box.className = "box";
     const head = document.createElement("div");
@@ -418,6 +420,16 @@
     const rows = [...keysFor].map(([desc, keys]) => [keys.join(", "), desc]);
     const width = Math.max(...rows.map(([keys]) => keys.length));
     showPopup("all keys (Esc closes)", rows.map(([keys, desc]) => [keys.padEnd(width), desc]));
+  };
+
+  // Called by quill (in this world only) with the response `gh` asked for.
+  window.quillShowHeaders = (view) => {
+    if (view.note) return showPopup("headers (Esc closes)", [["", view.note]]);
+    const width = Math.max(0, ...view.headers.map(([name]) => name.length));
+    showPopup(
+      `headers · ${view.status} (Esc closes)`,
+      view.headers.map(([name, value]) => [name.padEnd(width), value]),
+    );
   };
 
   // ---- Keys ----

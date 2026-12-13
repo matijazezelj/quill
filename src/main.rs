@@ -97,6 +97,7 @@ enum PageCmd {
     Reload,
     YankUrl,
     ToggleBlocking,
+    ShowHeaders,
     Mode { mode: Mode },
     OpenBackground { url: String },
 }
@@ -312,6 +313,50 @@ fn matches_words(words: &[String], title: &str, url: &str) -> bool {
         .all(|w| title.contains(w.as_str()) || url.contains(w.as_str()))
 }
 
+/// Longest header value the popup shows; a CSP can run to kilobytes.
+const MAX_HEADER_VALUE: usize = 300;
+
+/// Cookie names from a Set-Cookie value (WebKit joins several with ", "),
+/// values hidden: they can be session tokens pages can't read.
+fn cookie_names(value: &str) -> String {
+    let is_token = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
+    };
+    value
+        .split(',')
+        // Commas also appear in Expires dates, whose pieces have no "name=".
+        .filter_map(|part| part.split(';').next()?.trim().split_once('='))
+        .filter(|(name, _)| is_token(name))
+        .map(|(name, _)| format!("{name}=…"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What `g h` shows: the headers of the page in the tab, if quill saw its response.
+fn headers_view(saved: Option<&macos::PageHeaders>, committed_url: &str) -> serde_json::Value {
+    let Some(page) = saved.filter(|p| p.url == committed_url) else {
+        return serde_json::json!({ "note": "no headers saved for this page; reload (r) to see them" });
+    };
+    let mut headers: Vec<_> = page
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            let value = if name.eq_ignore_ascii_case("set-cookie") {
+                cookie_names(value)
+            } else if value.chars().count() > MAX_HEADER_VALUE {
+                value.chars().take(MAX_HEADER_VALUE).chain(['…']).collect()
+            } else {
+                value.clone()
+            };
+            (name.to_lowercase(), value)
+        })
+        .collect();
+    headers.sort();
+    serde_json::json!({ "status": page.status, "headers": headers })
+}
+
 fn copy_to_clipboard(text: &str) {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -381,6 +426,8 @@ struct Tab {
     webview: WebView,
     /// Declared after `webview` so it's dropped after it.
     _nav_guard: macos::NavGuard,
+    /// The response its main frame last showed, kept by the navigation guard.
+    headers: macos::HeadersSlot,
     content: macos::ContentController,
     title: String,
     url: String,
@@ -568,12 +615,15 @@ impl Browser {
             })
             .build_as_child(&self.window)
             .expect("cannot create webview");
-        let nav_guard = macos::guard_navigation(&webview.webview(), navigation_verdict);
+        let headers = macos::HeadersSlot::default();
+        let nav_guard =
+            macos::guard_navigation(&webview.webview(), navigation_verdict, headers.clone());
         macos::set_rule_lists(&content, &self.rule_lists);
         Tab {
             id,
             webview,
             _nav_guard: nav_guard,
+            headers,
             content,
             title: String::new(),
             url: url.to_string(),
@@ -1084,6 +1134,13 @@ impl Browser {
                     }
                     Ok(PageCmd::YankUrl) => copy_to_clipboard(&self.active_url()),
                     Ok(PageCmd::ToggleBlocking) => self.toggle_blocking(),
+                    Ok(PageCmd::ShowHeaders) => {
+                        let tab = &self.tabs[index];
+                        let view = headers_view(tab.headers.borrow().as_ref(), &tab.committed_url);
+                        // In quill's world: page scripts never see the headers or the call.
+                        let js = format!("window.quillShowHeaders?.({view})");
+                        macos::run_in_quill_world(&tab.webview.webview(), &js);
+                    }
                     Ok(PageCmd::OpenBackground { url }) => {
                         if url.len() <= MAX_URL_LEN && allow_navigation(&url) {
                             self.open_background_tab(&url);
@@ -1349,9 +1406,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{matches_words, navigation_verdict, resolve_input};
+    use super::{cookie_names, headers_view, matches_words, navigation_verdict, resolve_input};
     use crate::config::{Search, tests::example};
-    use crate::macos::{Target, Verdict};
+    use crate::macos::{self, Target, Verdict};
 
     #[test]
     fn navigation_policy() {
@@ -1390,6 +1447,29 @@ mod tests {
         assert_eq!(v(data, new), Verdict::Refuse);
         assert_eq!(v(data, sub), Verdict::Allow);
         assert_eq!(v(data, dl), Verdict::Allow);
+    }
+
+    #[test]
+    fn set_cookie_values_stay_hidden() {
+        let joined = "sid=abc123; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly, theme=dark; Path=/";
+        assert_eq!(cookie_names(joined), "sid=…, theme=…");
+        assert_eq!(cookie_names("garbage"), "");
+        let page = macos::PageHeaders {
+            url: "https://a.example/".into(),
+            status: 200,
+            headers: vec![
+                ("Set-Cookie".into(), "sid=secret".into()),
+                ("Content-Type".into(), "text/html".into()),
+            ],
+        };
+        let view = headers_view(Some(&page), "https://a.example/").to_string();
+        assert!(!view.contains("secret"), "{view}");
+        assert!(
+            view.find("content-type") < view.find("set-cookie"),
+            "{view}"
+        );
+        let stale = headers_view(Some(&page), "https://b.example/");
+        assert!(stale.get("note").is_some());
     }
 
     #[test]

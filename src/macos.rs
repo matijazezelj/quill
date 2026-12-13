@@ -5,18 +5,23 @@
 //! see or tamper with inject.js.
 //!
 //! A navigation guard in front of wry's delegate applies quill's per-frame
-//! URL policy, which wry's URL-only handler can't express.
+//! URL policy, which wry's URL-only handler can't express, and keeps the
+//! headers of the response each tab last showed.
 //!
 //! Content blocking uses WebKit's compiled rule lists, kept in WebKit's own
 //! store so a list is only compiled again when it changes.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{DeclaredClass, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{MainThreadMarker, NSArray, NSError, NSObjectProtocol, NSString, NSUUID};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString,
+    NSURLResponse, NSUUID,
+};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
@@ -79,9 +84,21 @@ pub enum Verdict {
 
 type Policy = Box<dyn Fn(&str, Target) -> Verdict>;
 
+/// The HTTP response a tab's main frame last showed.
+#[derive(Debug)]
+pub struct PageHeaders {
+    pub url: String,
+    pub status: isize,
+    pub headers: Vec<(String, String)>,
+}
+
+/// Empty when the last page shown didn't come over HTTP.
+pub type HeadersSlot = Rc<RefCell<Option<PageHeaders>>>;
+
 struct GuardIvars {
     wry: Retained<ProtocolObject<dyn WKNavigationDelegate>>,
     policy: Policy,
+    headers: HeadersSlot,
 }
 
 // wry's navigation handler only gets the URL, not the frame or whether it's a
@@ -164,18 +181,22 @@ define_class!(
             // SAFETY: as above, plain getters on a live response.
             let shown_in_main_frame = unsafe {
                 if response.isForMainFrame() && response.canShowMIMEType() {
-                    response.response().URL().and_then(|u| u.absoluteString())
+                    let response = response.response();
+                    response
+                        .URL()
+                        .and_then(|u| u.absoluteString())
+                        .map(|url| (url.to_string(), response))
                 } else {
                     None
                 }
             };
-            if let Some(url) = shown_in_main_frame {
-                let url = url.to_string();
+            if let Some((url, response)) = shown_in_main_frame {
                 if (self.ivars().policy)(&url, Target::MainFrame) == Verdict::DownloadOnly {
                     eprintln!("quill: refused showing {url} in the main frame");
                     handler.call((WKNavigationResponsePolicy::Cancel,));
                     return;
                 }
+                *self.ivars().headers.borrow_mut() = page_headers(url, response);
             }
             // SAFETY: as above; wry downloads what WebKit can't show.
             unsafe {
@@ -189,13 +210,34 @@ define_class!(
     }
 );
 
+fn page_headers(url: String, response: Retained<NSURLResponse>) -> Option<PageHeaders> {
+    let response = response.downcast::<NSHTTPURLResponse>().ok()?;
+    let (names, values) = response.allHeaderFields().to_vecs();
+    let headers = names
+        .iter()
+        .zip(&values)
+        .filter_map(|(name, value)| {
+            let name = name.downcast_ref::<NSString>()?.to_string();
+            let value = value.downcast_ref::<NSString>()?.to_string();
+            Some((name, value))
+        })
+        .collect();
+    Some(PageHeaders {
+        url,
+        status: response.statusCode(),
+        headers,
+    })
+}
+
 /// Must outlive its web view, which only holds it weakly.
 pub type NavGuard = Retained<NSObject>;
 
-/// Puts `policy` in front of the navigation delegate wry gave `web_view`.
+/// Puts `policy` in front of the navigation delegate wry gave `web_view`,
+/// and keeps the headers of each page it shows in `headers`.
 pub fn guard_navigation(
     web_view: &WKWebView,
     policy: impl Fn(&str, Target) -> Verdict + 'static,
+    headers: HeadersSlot,
 ) -> NavGuard {
     let mtm = MainThreadMarker::new().expect("navigation guard off the main thread");
     // SAFETY: on the main thread with a live web view; wry sets its delegate
@@ -207,10 +249,26 @@ pub fn guard_navigation(
         let guard = mtm.alloc::<NavigationGuard>().set_ivars(GuardIvars {
             wry,
             policy: Box::new(policy),
+            headers,
         });
         let guard: Retained<NavigationGuard> = msg_send![super(guard), init];
         web_view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*guard)));
         guard.into_super()
+    }
+}
+
+/// Runs `js` in the main frame's quill world, where only inject.js can see it.
+pub fn run_in_quill_world(web_view: &WKWebView, js: &str) {
+    let mtm = MainThreadMarker::new().expect("script off the main thread");
+    let source = NSString::from_str(js);
+    let world_name = NSString::from_str(WORLD_NAME);
+    // SAFETY: on the main thread with a live web view; no frame means the
+    // main frame, and no completion handler is allowed.
+    unsafe {
+        let world = WKContentWorld::worldWithName(&world_name, mtm);
+        web_view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+            &source, None, &world, None,
+        );
     }
 }
 

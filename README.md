@@ -52,6 +52,7 @@ Normal mode is when focus isn't in a text field. Focusing a text field (by click
 | `H` / `L` | Back / forward |
 | `r` | Reload |
 | `yy` | Copy the current URL |
+| `gh` | Popup with the page's response headers (cookie values hidden); Esc closes it |
 | `f` / `F` | Hints: click / open link in a background tab |
 | `?` | Popup listing every key; Esc closes it |
 
@@ -214,3 +215,4 @@ npm run lint
 ## Known limitations
 
 - Hints don't reach into cross-origin iframes: their DOM can't be read from the main frame, and inject.js isn't injected into frames. While focus is in one, the title shows `[iframe]` and keys go to the frame; click the page to get them back.
+- `gh` shows the headers of the response quill saw when the page loaded; they're kept in memory only. A page restored from WebKit's back/forward cache has none until you reload it.
