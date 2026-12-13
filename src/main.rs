@@ -6,7 +6,7 @@ mod history;
 mod macos;
 mod session;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -59,6 +59,8 @@ enum UserEvent {
         url: String,
         ok: bool,
     },
+    /// Clears a finished download's result, unless the status changed since.
+    ClearDownloadStatus(u64),
     Menu(MenuId),
     Page {
         tab: u64,
@@ -284,9 +286,10 @@ fn window_size(window: &Window) -> (f64, f64) {
     (size.width, size.height)
 }
 
-fn tab_bounds(window: &Window) -> Rect {
+fn tab_bounds(window: &Window, strip_shown: bool) -> Rect {
     let (w, h) = window_size(window);
-    rect(0.0, STRIP_HEIGHT, w, (h - STRIP_HEIGHT).max(0.0))
+    let top = if strip_shown { STRIP_HEIGHT } else { 0.0 };
+    rect(0.0, top, w, (h - top).max(0.0))
 }
 
 fn strip_bounds(window: &Window) -> Rect {
@@ -406,6 +409,10 @@ struct Browser {
     next_id: u64,
     closed: Vec<String>,
     strip: WebView,
+    /// The strip hides with a single tab unless it has status to show.
+    strip_shown: Cell<bool>,
+    /// Bumped whenever `download_status` changes.
+    download_generation: u64,
     cmdline: WebView,
     /// Some(new_tab) while the command line is open.
     cmdline_target: Option<bool>,
@@ -469,6 +476,8 @@ impl Browser {
         Browser {
             window,
             proxy,
+            strip_shown: Cell::new(true),
+            download_generation: 0,
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
@@ -515,7 +524,7 @@ impl Browser {
         let webview = WebViewBuilder::new()
             .with_webview_configuration(config)
             .with_url(START_URL)
-            .with_bounds(tab_bounds(&self.window))
+            .with_bounds(tab_bounds(&self.window, self.strip_shown.get()))
             .with_visible(false)
             .with_devtools(cfg!(debug_assertions))
             .with_permission_handler(|kind| {
@@ -881,6 +890,15 @@ impl Browser {
             serde_json::to_string(&status).unwrap()
         );
         let _ = self.strip.evaluate_script(&js);
+        // "unblocked" alone doesn't bring it back: the title shows that too.
+        let show = self.tabs.len() > 1
+            || !self.blocking_status.is_empty()
+            || !self.download_status.is_empty();
+        if show != self.strip_shown.get() {
+            self.strip_shown.set(show);
+            let _ = self.strip.set_visible(show);
+            self.relayout();
+        }
         self.save_session();
     }
 
@@ -925,12 +943,13 @@ impl Browser {
             } else {
                 format!("↓ {name}")
             };
+            self.download_generation += 1;
         }
         self.refresh_chrome();
     }
 
     fn relayout(&self) {
-        let bounds = tab_bounds(&self.window);
+        let bounds = tab_bounds(&self.window, self.strip_shown.get());
         for tab in &self.tabs {
             let _ = tab.webview.set_bounds(bounds);
         }
@@ -1170,11 +1189,23 @@ impl Browser {
                         eprintln!("{APP_NAME}: download failed: {url}");
                         self.download_status = format!("✗ {name}");
                     }
+                    self.download_generation += 1;
                     if self.downloads.is_empty() {
+                        let (proxy, generation) = (self.proxy.clone(), self.download_generation);
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(5));
+                            let _ = proxy.send_event(UserEvent::ClearDownloadStatus(generation));
+                        });
                         self.refresh_chrome();
                     } else {
                         self.update_download_status();
                     }
+                }
+            }
+            UserEvent::ClearDownloadStatus(generation) => {
+                if generation == self.download_generation && self.downloads.is_empty() {
+                    self.download_status.clear();
+                    self.refresh_chrome();
                 }
             }
             UserEvent::NewWindow { tab, url } => {

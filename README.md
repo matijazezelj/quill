@@ -83,7 +83,7 @@ Menu:
 | Cmd-C / V / X / A, Cmd-Z | Edit |
 | Ctrl-Cmd-F | Fullscreen |
 
-Clicking a tab in the strip switches to it.
+Clicking a tab in the strip switches to it. With a single tab the strip is hidden, so the page starts at the top of the window. It comes back while there is status to show: a download in progress, its result for 5 seconds, "updating block lists…" or a block-list error.
 
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` resolves a frame's links against that frame's base URL.
 
@@ -120,7 +120,7 @@ Open tabs (URL and title) and the active tab are saved to `session.json` after e
 
 ## Downloads
 
-Saved to `~/Downloads` without asking, including files a page makes itself (`blob:` and `data:` links, e.g. "export CSV" or a saved canvas). An existing file is never overwritten (` (1)` is added), and the target must be a plain, visible file directly inside `~/Downloads`: a suggested name with `..`, a path, a leading dot or a NUL is refused. Finished files get the `com.apple.quarantine` flag so Gatekeeper checks them when opened. Progress and the last result (`↓`, `✓`, `✗`) show at the right of the tab strip.
+Saved to `~/Downloads` without asking, including files a page makes itself (`blob:` and `data:` links, e.g. "export CSV" or a saved canvas). An existing file is never overwritten (` (1)` is added), and the target must be a plain, visible file directly inside `~/Downloads`: a suggested name with `..`, a path, a leading dot or a NUL is refused. Finished files get the `com.apple.quarantine` flag so Gatekeeper checks them when opened. Progress and the result (`↓`, `✓`, `✗`) show at the right of the tab strip; the result clears after 5 seconds.
 
 ## Content blocking
 
@@ -137,7 +137,7 @@ The fetch script drops element-hiding rules that apply to every site: WebKit tur
 
 quill uses the lists in `~/Library/Application Support/quill/blocklists/` when there are any (handy with `cargo run`), and otherwise the ones in the app. It picks up changes at its next start. Compiling them takes a few seconds and happens only when a list or the allowlist changes; WebKit keeps the compiled lists, so a normal start loads them in milliseconds. Pages loaded while lists are still compiling aren't blocked yet.
 
-`SPC b` turns blocking off for the current site (and its subdomains), or back on. The sites are kept in `unblocked-sites.txt` in the data dir, one per line, and the tab strip and title show `unblocked` on them. Each list gets one extra rule that lifts it on those sites, so WebKit decides per request from the address of the page you're on. The catch is that a toggle recompiles the lists: meanwhile the tab strip shows "updating block lists…" and the old lists stay in effect, then the tab reloads.
+`SPC b` turns blocking off for the current site (and its subdomains), or back on. The sites are kept in `unblocked-sites.txt` in the data dir, one per line, and the title (and the tab strip, when it's shown) says `unblocked` on them. Each list gets one extra rule that lifts it on those sites, so WebKit decides per request from the address of the page you're on. The catch is that a toggle recompiles the lists: meanwhile the tab strip shows "updating block lists…" and the old lists stay in effect, then the tab reloads.
 
 If a list fails to compile, the tab strip says so and the lists already in use stay in effect.
 
