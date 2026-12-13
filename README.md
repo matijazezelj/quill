@@ -53,6 +53,7 @@ Normal mode is when focus isn't in a text field. Focusing a text field (by click
 | `r` | Reload |
 | `yy` | Copy the current URL |
 | `f` / `F` | Hints: click / open link in a background tab |
+| `?` | Popup listing every key; Esc closes it |
 
 Space is the leader: it opens a popup listing its keys. Pausing half a second after `g` shows the `g` keys the same way. Esc closes the popup.
 

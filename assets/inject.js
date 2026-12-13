@@ -36,6 +36,7 @@
     G: ["bottom", scrollTo(() => document.documentElement.scrollHeight)],
     f: ["hint: click", hint(false)],
     F: ["hint: background tab", hint(true)],
+    "?": ["show all keys", () => showHelp()],
 
     " o": ["open", openCmd],
     " O": ["tab open", tabOpenCmd],
@@ -363,9 +364,11 @@
     popup = null;
   };
 
-  const showPopup = (prefix) => {
+  const seqName = (keys) => (keys.startsWith(" ") ? `SPC ${keys.slice(1)}` : keys);
+
+  // rows: [keys, description] pairs.
+  const showPopup = (title, rows) => {
     hidePopup();
-    const next = Object.entries(bindings).filter(([k]) => k.length > prefix.length && k.startsWith(prefix));
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;";
     const shadow = host.attachShadow({ mode: "closed" });
@@ -375,24 +378,46 @@
         padding: 8px 12px; font: 13px/20px ui-monospace, Menlo, monospace;
         box-shadow: 0 4px 16px rgba(0,0,0,.4); }
       .title { color: #9a9a9a; margin-bottom: 4px; }
-      .key { color: #7fb4ff; display: inline-block; min-width: 3ch; }`;
+      .row { display: flex; gap: 1ch; }
+      .key { color: #7fb4ff; min-width: 3ch; white-space: pre; }`;
     const box = document.createElement("div");
     box.className = "box";
-    const title = document.createElement("div");
-    title.className = "title";
-    title.textContent = keyName(prefix);
-    box.appendChild(title);
-    for (const [keys, [desc]] of next) {
+    const head = document.createElement("div");
+    head.className = "title";
+    head.textContent = title;
+    box.appendChild(head);
+    for (const [keys, desc] of rows) {
       const row = document.createElement("div");
+      row.className = "row";
       const key = document.createElement("span");
       key.className = "key";
-      key.textContent = keyName(keys.slice(prefix.length, prefix.length + 1));
-      row.append(key, ` ${desc}`);
+      key.textContent = keys;
+      row.append(key, desc);
       box.appendChild(row);
     }
     shadow.append(style, box);
     document.documentElement.appendChild(host);
     popup = host;
+  };
+
+  const showPrefix = (prefix) =>
+    showPopup(
+      keyName(prefix),
+      Object.entries(bindings)
+        .filter(([k]) => k.length > prefix.length && k.startsWith(prefix))
+        .map(([k, [desc]]) => [keyName(k.slice(prefix.length, prefix.length + 1)), desc]),
+    );
+
+  // Every binding once per action, its keys side by side ("o, SPC o").
+  const showHelp = () => {
+    const keysFor = new Map();
+    for (const [k, [desc]] of Object.entries(bindings)) {
+      if (k === "?") continue;
+      keysFor.set(desc, [...(keysFor.get(desc) || []), seqName(k)]);
+    }
+    const rows = [...keysFor].map(([desc, keys]) => [keys.join(", "), desc]);
+    const width = Math.max(...rows.map(([keys]) => keys.length));
+    showPopup("all keys (Esc closes)", rows.map(([keys, desc]) => [keys.padEnd(width), desc]));
   };
 
   // ---- Keys ----
@@ -426,7 +451,7 @@
     setMode("normal");
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     if (e.key.length !== 1) {
-      if (e.key === "Escape" && pending) {
+      if (e.key === "Escape" && (pending || popup)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         resetPending();
@@ -448,8 +473,8 @@
     }
     // The popup stays open until the next key; the leader shows it at once.
     pending = seq;
-    if (seq === " ") showPopup(seq);
-    else timer = setTimeout(() => showPopup(seq), POPUP_DELAY_MS);
+    if (seq === " ") showPrefix(seq);
+    else timer = setTimeout(() => showPrefix(seq), POPUP_DELAY_MS);
   }
 
   listen(window);
