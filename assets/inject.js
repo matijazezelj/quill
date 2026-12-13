@@ -29,6 +29,7 @@
     r: ["reload", { cmd: "reload" }],
     yy: ["copy URL", { cmd: "yank_url" }],
     gh: ["show headers", { cmd: "show_headers" }],
+    gr: ["show redirect chain", { cmd: "show_redirects" }],
     j: ["scroll down", scroll(() => 60)],
     k: ["scroll up", scroll(() => -60)],
     d: ["half page down", scroll(halfPage)],
@@ -434,6 +435,18 @@
     showPopup(
       `headers · ${view.status} (Esc closes)`,
       view.headers.map(([name, value]) => [name.padEnd(width), value]),
+    );
+  };
+
+  // Called by quill (in this world only) with the server redirects `gr` asked for.
+  window.quillShowRedirects = (view) => {
+    if (view.note) return showPopup("redirects (Esc closes)", [["", view.note]]);
+    const n = view.hops.length;
+    if (n === 1) return showPopup("redirects (Esc closes)", [["", `no redirects: ${view.hops[0]}`]]);
+    const width = String(n).length;
+    showPopup(
+      `${n - 1} redirect${n > 2 ? "s" : ""} (Esc closes)`,
+      view.hops.map((url, i) => [String(i + 1).padStart(width), url]),
     );
   };
 

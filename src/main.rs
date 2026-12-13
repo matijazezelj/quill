@@ -98,6 +98,7 @@ enum PageCmd {
     YankUrl,
     ToggleBlocking,
     ShowHeaders,
+    ShowRedirects,
     Mode { mode: Mode },
     OpenBackground { url: String },
 }
@@ -357,6 +358,27 @@ fn headers_view(saved: Option<&macos::PageHeaders>, committed_url: &str) -> serd
     serde_json::json!({ "status": page.status, "headers": headers })
 }
 
+/// Longest URL the redirect popup shows; tracking redirects carry long query strings.
+const MAX_REDIRECT_URL: usize = 300;
+
+/// What `g r` shows: the server redirects that led to the page in the tab.
+fn redirects_view(chain: &[String], committed_url: &str) -> serde_json::Value {
+    if chain.last().map(String::as_str) != Some(committed_url) {
+        return serde_json::json!({ "note": "no redirect chain saved for this page; a reload would load only its final URL" });
+    }
+    let hops: Vec<String> = chain
+        .iter()
+        .map(|url| {
+            if url.chars().count() > MAX_REDIRECT_URL {
+                url.chars().take(MAX_REDIRECT_URL).chain(['…']).collect()
+            } else {
+                url.clone()
+            }
+        })
+        .collect();
+    serde_json::json!({ "hops": hops })
+}
+
 fn copy_to_clipboard(text: &str) {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -428,6 +450,8 @@ struct Tab {
     _nav_guard: macos::NavGuard,
     /// The response its main frame last showed, kept by the navigation guard.
     headers: macos::HeadersSlot,
+    /// The server redirects its main frame last went through, kept by the navigation guard.
+    redirects: macos::RedirectsSlot,
     content: macos::ContentController,
     title: String,
     url: String,
@@ -616,14 +640,20 @@ impl Browser {
             .build_as_child(&self.window)
             .expect("cannot create webview");
         let headers = macos::HeadersSlot::default();
-        let nav_guard =
-            macos::guard_navigation(&webview.webview(), navigation_verdict, headers.clone());
+        let redirects = macos::RedirectsSlot::default();
+        let nav_guard = macos::guard_navigation(
+            &webview.webview(),
+            navigation_verdict,
+            headers.clone(),
+            redirects.clone(),
+        );
         macos::set_rule_lists(&content, &self.rule_lists);
         Tab {
             id,
             webview,
             _nav_guard: nav_guard,
             headers,
+            redirects,
             content,
             title: String::new(),
             url: url.to_string(),
@@ -1141,6 +1171,12 @@ impl Browser {
                         let js = format!("window.quillShowHeaders?.({view})");
                         macos::run_in_quill_world(&tab.webview.webview(), &js);
                     }
+                    Ok(PageCmd::ShowRedirects) => {
+                        let tab = &self.tabs[index];
+                        let view = redirects_view(&tab.redirects.borrow(), &tab.committed_url);
+                        let js = format!("window.quillShowRedirects?.({view})");
+                        macos::run_in_quill_world(&tab.webview.webview(), &js);
+                    }
                     Ok(PageCmd::OpenBackground { url }) => {
                         if url.len() <= MAX_URL_LEN && allow_navigation(&url) {
                             self.open_background_tab(&url);
@@ -1406,7 +1442,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{cookie_names, headers_view, matches_words, navigation_verdict, resolve_input};
+    use super::{
+        MAX_REDIRECT_URL, cookie_names, headers_view, matches_words, navigation_verdict,
+        redirects_view, resolve_input,
+    };
     use crate::config::{Search, tests::example};
     use crate::macos::{self, Target, Verdict};
 
@@ -1470,6 +1509,35 @@ mod tests {
         );
         let stale = headers_view(Some(&page), "https://b.example/");
         assert!(stale.get("note").is_some());
+    }
+
+    #[test]
+    fn redirect_chain_view() {
+        let chain = |urls: &[&str]| urls.iter().map(|u| u.to_string()).collect::<Vec<_>>();
+        let hops = chain(&[
+            "http://a.example/",
+            "https://a.example/",
+            "https://b.example/x",
+        ]);
+        let view = redirects_view(&hops, "https://b.example/x");
+        assert_eq!(view["hops"], serde_json::json!(hops));
+        let single = redirects_view(&chain(&["https://b.example/"]), "https://b.example/");
+        assert_eq!(single["hops"].as_array().map(Vec::len), Some(1));
+        assert!(
+            redirects_view(&hops, "https://a.example/")
+                .get("note")
+                .is_some()
+        );
+        assert!(
+            redirects_view(&[], "https://a.example/")
+                .get("note")
+                .is_some()
+        );
+        let long = format!("https://a.example/?{}", "q".repeat(500));
+        let view = redirects_view(&chain(&[&long]), &long);
+        let shown = view["hops"][0].as_str().unwrap();
+        assert_eq!(shown.chars().count(), MAX_REDIRECT_URL + 1);
+        assert!(shown.ends_with('…'));
     }
 
     #[test]

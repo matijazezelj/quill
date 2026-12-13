@@ -6,7 +6,7 @@
 //!
 //! A navigation guard in front of wry's delegate applies quill's per-frame
 //! URL policy, which wry's URL-only handler can't express, and keeps the
-//! headers of the response each tab last showed.
+//! headers and server redirect chain of the response each tab last showed.
 //!
 //! Content blocking uses WebKit's compiled rule lists, kept in WebKit's own
 //! store so a list is only compiled again when it changes.
@@ -17,13 +17,13 @@ use std::rc::Rc;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
-use objc2::{DeclaredClass, MainThreadOnly, define_class, msg_send};
+use objc2::{DeclaredClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString,
     NSURLResponse, NSUUID,
 };
 use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction,
+    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler, WKUserContentController,
     WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
@@ -95,10 +95,30 @@ pub struct PageHeaders {
 /// Empty when the last page shown didn't come over HTTP.
 pub type HeadersSlot = Rc<RefCell<Option<PageHeaders>>>;
 
+/// The URLs the page a tab's main frame last showed went through, the shown
+/// one last; empty until a page is shown.
+pub type RedirectsSlot = Rc<RefCell<Vec<String>>>;
+
+/// The URLs of the main-frame navigation still in progress.
+struct PendingChain {
+    // Retained so the identity check can't match a new object at a freed address.
+    navigation: Option<Retained<WKNavigation>>,
+    urls: Vec<String>,
+}
+
 struct GuardIvars {
     wry: Retained<ProtocolObject<dyn WKNavigationDelegate>>,
     policy: Policy,
     headers: HeadersSlot,
+    pending: RefCell<Option<PendingChain>>,
+    redirects: RedirectsSlot,
+}
+
+fn web_view_url(web_view: &WKWebView) -> Option<String> {
+    // SAFETY: plain getter on a live web view, on the main thread.
+    unsafe { web_view.URL() }
+        .and_then(|u| u.absoluteString())
+        .map(|u| u.to_string())
 }
 
 // wry's navigation handler only gets the URL, not the frame or whether it's a
@@ -129,6 +149,28 @@ define_class!(
     unsafe impl NSObjectProtocol for NavigationGuard {}
 
     unsafe impl WKNavigationDelegate for NavigationGuard {
+        // Page JS only sees same-origin redirects, so the chain is recorded here.
+        // wry implements neither of these two, so there's nothing to forward.
+        #[unsafe(method(webView:didStartProvisionalNavigation:))]
+        fn did_start_provisional(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+            *self.ivars().pending.borrow_mut() = Some(PendingChain {
+                navigation: navigation.map(|n| n.retain()),
+                urls: web_view_url(web_view).into_iter().collect(),
+            });
+        }
+
+        #[unsafe(method(webView:didReceiveServerRedirectForProvisionalNavigation:))]
+        fn did_redirect(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+            let mut pending = self.ivars().pending.borrow_mut();
+            // A redirect of an older, interrupted navigation isn't part of this chain.
+            if let Some(chain) = pending.as_mut().filter(|c| {
+                c.navigation.as_deref().map(|n| n as *const _) == navigation.map(|n| n as *const _)
+            }) && let Some(url) = web_view_url(web_view)
+            {
+                chain.urls.push(url);
+            }
+        }
+
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_action(
             &self,
@@ -196,6 +238,16 @@ define_class!(
                     handler.call((WKNavigationResponsePolicy::Cancel,));
                     return;
                 }
+                let mut chain = self
+                    .ivars()
+                    .pending
+                    .borrow_mut()
+                    .take()
+                    .map_or_else(Vec::new, |c| c.urls);
+                if chain.last() != Some(&url) {
+                    chain.push(url.clone());
+                }
+                *self.ivars().redirects.borrow_mut() = chain;
                 *self.ivars().headers.borrow_mut() = page_headers(url, response);
             }
             // SAFETY: as above; wry downloads what WebKit can't show.
@@ -233,11 +285,12 @@ fn page_headers(url: String, response: Retained<NSURLResponse>) -> Option<PageHe
 pub type NavGuard = Retained<NSObject>;
 
 /// Puts `policy` in front of the navigation delegate wry gave `web_view`,
-/// and keeps the headers of each page it shows in `headers`.
+/// and keeps the headers and redirect chain of each page it shows.
 pub fn guard_navigation(
     web_view: &WKWebView,
     policy: impl Fn(&str, Target) -> Verdict + 'static,
     headers: HeadersSlot,
+    redirects: RedirectsSlot,
 ) -> NavGuard {
     let mtm = MainThreadMarker::new().expect("navigation guard off the main thread");
     // SAFETY: on the main thread with a live web view; wry sets its delegate
@@ -250,6 +303,8 @@ pub fn guard_navigation(
             wry,
             policy: Box::new(policy),
             headers,
+            pending: RefCell::new(None),
+            redirects,
         });
         let guard: Retained<NavigationGuard> = msg_send![super(guard), init];
         web_view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*guard)));

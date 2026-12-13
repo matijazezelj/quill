@@ -53,6 +53,7 @@ Normal mode is when focus isn't in a text field. Focusing a text field (by click
 | `r` | Reload |
 | `yy` | Copy the current URL |
 | `gh` | Popup with the page's response headers (cookie values hidden); Esc closes it |
+| `gr` | Popup with the server redirects that led to the page, first URL to last; Esc closes it |
 | `f` / `F` | Hints: click / open link in a background tab |
 | `?` | Popup listing every key; Esc closes it |
 
@@ -216,3 +217,4 @@ npm run lint
 
 - Hints don't reach into cross-origin iframes: their DOM can't be read from the main frame, and inject.js isn't injected into frames. While focus is in one, the title shows `[iframe]` and keys go to the frame; click the page to get them back.
 - `gh` shows the headers of the response quill saw when the page loaded; they're kept in memory only. A page restored from WebKit's back/forward cache has none until you reload it.
+- `gr` lists URLs only: WebKit doesn't tell the app each hop's status code (301, 302…). Only server redirects of the main frame are recorded, not client-side ones (meta refresh, `location =` in a script). The chain is that of the load quill saw and is kept in memory only: a page restored from the back/forward cache has none, and a reload loads the final URL directly, so the earlier hops are gone.
