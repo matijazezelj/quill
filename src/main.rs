@@ -99,6 +99,7 @@ enum PageCmd {
     ToggleBlocking,
     ShowHeaders,
     ShowRedirects,
+    ShowCertificate,
     Mode { mode: Mode },
     OpenBackground { url: String },
 }
@@ -377,6 +378,85 @@ fn redirects_view(chain: &[String], committed_url: &str) -> serde_json::Value {
         })
         .collect();
     serde_json::json!({ "hops": hops })
+}
+
+/// Most DNS names `g s` lists; a CDN's shared certificate can carry hundreds.
+const MAX_DNS_NAMES: usize = 20;
+/// Longest subject or name the popup shows.
+const MAX_CERT_TEXT: usize = 200;
+
+fn clip(text: &str) -> String {
+    if text.chars().count() > MAX_CERT_TEXT {
+        text.chars().take(MAX_CERT_TEXT).chain(['…']).collect()
+    } else {
+        text.to_string()
+    }
+}
+
+/// What `g s` shows for the page committed at `committed_url`, `now` in unix seconds.
+fn certificate_view(
+    trust: Option<&macos::PageTrust>,
+    committed_url: &str,
+    now: f64,
+) -> serde_json::Value {
+    let Some(rest) = committed_url.strip_prefix("https://") else {
+        return serde_json::json!({ "note": "this page didn't come over https" });
+    };
+    let Some(trust) = trust else {
+        return serde_json::json!({ "note": "WebKit has no certificate for this page" });
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let last = trust.chain.len().saturating_sub(1);
+    let certs: Vec<_> = trust
+        .chain
+        .iter()
+        .enumerate()
+        .map(|(i, cert)| {
+            let role = match i {
+                0 => "leaf",
+                _ if i == last && cert.self_issued => "root",
+                _ => "issuer",
+            };
+            let days = |t: f64| ((t - now) / 86_400.0).floor() as i64;
+            let state = match (cert.not_before, cert.not_after) {
+                _ if i > 0 => String::new(),
+                (Some(from), _) if now < from => "not valid yet".to_string(),
+                (_, Some(to)) if to <= now => format!("expired {} days ago", -days(to)),
+                (_, Some(to)) => format!("{} days left", days(to)),
+                _ => String::new(),
+            };
+            serde_json::json!({
+                "role": role,
+                "subject": clip(&cert.subject),
+                "self_issued": cert.self_issued,
+                "from": cert.not_before,
+                "to": cert.not_after,
+                "state": state,
+            })
+        })
+        .collect();
+    let mut names: Vec<_> = trust
+        .dns_names
+        .iter()
+        .take(MAX_DNS_NAMES)
+        .map(|n| clip(n))
+        .collect();
+    if trust.dns_names.len() > MAX_DNS_NAMES {
+        names.push(format!("… {} more", trust.dns_names.len() - MAX_DNS_NAMES));
+    }
+    let verdict = match trust.trusted {
+        Some(true) => "trusted",
+        Some(false) => "NOT trusted",
+        None => "not evaluated",
+    };
+    serde_json::json!({
+        "host": clip(host),
+        "verdict": verdict,
+        "secure": trust.only_secure_content,
+        "certs": certs,
+        "names": names.join(", "),
+    })
 }
 
 fn copy_to_clipboard(text: &str) {
@@ -1177,6 +1257,18 @@ impl Browser {
                         let js = format!("window.quillShowRedirects?.({view})");
                         macos::run_in_quill_world(&tab.webview.webview(), &js);
                     }
+                    Ok(PageCmd::ShowCertificate) => {
+                        let tab = &self.tabs[index];
+                        let webview = tab.webview.webview();
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0.0, |d| d.as_secs_f64());
+                        // serverTrust belongs to the committed page, like committed_url.
+                        let trust = macos::page_trust(&webview);
+                        let view = certificate_view(trust.as_ref(), &tab.committed_url, now);
+                        let js = format!("window.quillShowCertificate?.({view})");
+                        macos::run_in_quill_world(&webview, &js);
+                    }
                     Ok(PageCmd::OpenBackground { url }) => {
                         if url.len() <= MAX_URL_LEN && allow_navigation(&url) {
                             self.open_background_tab(&url);
@@ -1443,8 +1535,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_REDIRECT_URL, cookie_names, headers_view, matches_words, navigation_verdict,
-        redirects_view, resolve_input,
+        MAX_REDIRECT_URL, certificate_view, cookie_names, headers_view, matches_words,
+        navigation_verdict, redirects_view, resolve_input,
     };
     use crate::config::{Search, tests::example};
     use crate::macos::{self, Target, Verdict};
@@ -1486,6 +1578,53 @@ mod tests {
         assert_eq!(v(data, new), Verdict::Refuse);
         assert_eq!(v(data, sub), Verdict::Allow);
         assert_eq!(v(data, dl), Verdict::Allow);
+    }
+
+    #[test]
+    fn certificate_view_rows() {
+        let day = 86_400.0;
+        let now = 1_000.0 * day;
+        let cert = |subject: &str, to: f64, self_issued| macos::Certificate {
+            subject: subject.into(),
+            not_before: Some(now - 10.0 * day),
+            not_after: Some(to),
+            self_issued,
+        };
+        let trust = |chain, trusted| macos::PageTrust {
+            trusted,
+            only_secure_content: Some(true),
+            chain,
+            dns_names: (0..25).map(|i| format!("h{i}.example")).collect(),
+        };
+        let ok = trust(
+            vec![
+                cert("a.example", now + 5.5 * day, false),
+                cert("Root", now + 900.0 * day, true),
+            ],
+            Some(true),
+        );
+        let view = certificate_view(Some(&ok), "https://u@a.example:8443/x?y", now);
+        assert_eq!(view["host"], "a.example:8443");
+        assert_eq!(view["verdict"], "trusted");
+        assert_eq!(view["certs"][0]["state"], "5 days left");
+        assert_eq!(view["certs"][1]["role"], "root");
+        assert_eq!(view["certs"][1]["state"], "");
+        let names = view["names"].as_str().unwrap();
+        assert!(names.starts_with("h0.example, ") && names.ends_with("h19.example, … 5 more"));
+
+        let bad = trust(vec![cert("a.example", now - 2.5 * day, true)], Some(false));
+        let view = certificate_view(Some(&bad), "https://a.example/", now);
+        assert_eq!(view["verdict"], "NOT trusted");
+        assert_eq!(view["certs"][0]["role"], "leaf");
+        assert_eq!(view["certs"][0]["state"], "expired 3 days ago");
+
+        let http = certificate_view(Some(&ok), "http://a.example/", now);
+        assert!(http.get("note").is_some() && http.get("certs").is_none());
+        assert!(
+            certificate_view(None, "https://a.example/", now)
+                .get("note")
+                .is_some()
+        );
     }
 
     #[test]

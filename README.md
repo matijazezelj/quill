@@ -55,6 +55,7 @@ Normal mode is when focus isn't in a text field. Focusing a text field (by click
 | `gh` | Popup with the page's response headers (cookie values hidden); Esc closes it |
 | `gr` | Popup with the server redirects that led to the page, first URL to last; Esc closes it |
 | `gd` | Popup with the page's load timings: time until the request, first byte, download, dom ready, load, protocol and size |
+| `gs` | Popup with the page's TLS certificate chain: subjects, validity, the leaf's DNS names, whether WebKit trusted it, and whether all content came over https |
 | `f` / `F` | Hints: click / open link in a background tab |
 | `?` | Popup listing every key; Esc closes it |
 
@@ -220,3 +221,4 @@ npm run lint
 - `gh` shows the headers of the response quill saw when the page loaded; they're kept in memory only. A page restored from WebKit's back/forward cache has none until you reload it.
 - `gr` lists URLs only: WebKit doesn't tell the app each hop's status code (301, 302…). Only server redirects of the main frame are recorded, not client-side ones (meta refresh, `location =` in a script). The chain is that of the load quill saw and is kept in memory only: a page restored from the back/forward cache has none, and a reload loads the final URL directly, so the earlier hops are gone.
 - `gd` shows WebKit's Navigation Timing for the page's load, not now. WebKit left the redirect fields empty even for a same-origin redirect, so redirect time only shows in "until request", dom ready and load. On https it can leave dns, connect and TLS unsplit even for a new connection (it did on Wikipedia); the popup then shows only "until request", which holds that setup time. Separate dns / connect / tls rows appear when WebKit reports them.
+- `gs` can't show the TLS version or cipher: WebKit doesn't give them to apps. A page whose certificate WebKit refuses (expired, self-signed, wrong host) never loads, so `gs` keeps showing the previous page's. Mixed content reads "still loading" until the page has loaded, and WebKit upgrades much http content to https, so a page may count as all-https in quill even if it links http resources.

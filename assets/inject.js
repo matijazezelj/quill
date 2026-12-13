@@ -31,6 +31,7 @@
     gh: ["show headers", { cmd: "show_headers" }],
     gr: ["show redirect chain", { cmd: "show_redirects" }],
     gd: ["show timings", () => showTimings()],
+    gs: ["show certificate", { cmd: "show_certificate" }],
     j: ["scroll down", scroll(() => 60)],
     k: ["scroll up", scroll(() => -60)],
     d: ["half page down", scroll(halfPage)],
@@ -479,6 +480,25 @@
     showPopup(
       `${n - 1} redirect${n > 2 ? "s" : ""} (Esc closes)`,
       view.hops.map((url, i) => [String(i + 1).padStart(width), url]),
+    );
+  };
+
+  // Called by quill (in this world only) with the certificate `gs` asked for.
+  window.quillShowCertificate = (view) => {
+    if (view.note) return showPopup("certificate (Esc closes)", [["", view.note]]);
+    const day = (s) => (s == null ? "?" : new Date(s * 1000).toISOString().slice(0, 10));
+    const rows = [];
+    for (const [i, c] of view.certs.entries()) {
+      rows.push([c.role, c.subject + (c.self_issued && c.role !== "root" ? " (self-signed)" : "")]);
+      rows.push(["  valid", `${day(c.from)} → ${day(c.to)}${c.state ? `, ${c.state}` : ""}`]);
+      if (i === 0 && view.names) rows.push(["  names", view.names]);
+    }
+    const content = { true: "all over https", false: "some over http (mixed content)" };
+    rows.push(["content", content[view.secure] ?? "still loading"]);
+    const width = Math.max(...rows.map(([k]) => k.length));
+    showPopup(
+      `certificate · ${view.host} · ${view.verdict} (Esc closes)`,
+      rows.map(([k, v]) => [k.padEnd(width), v]),
     );
   };
 

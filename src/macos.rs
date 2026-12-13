@@ -8,19 +8,28 @@
 //! URL policy, which wry's URL-only handler can't express, and keeps the
 //! headers and server redirect chain of the response each tab last showed.
 //!
+//! `page_trust` reads the certificate chain WebKit checked for the page a
+//! tab shows, turned into plain Rust values.
+//!
 //! Content blocking uses WebKit's compiled rule lists, kept in WebKit's own
 //! store so a list is only compiled again when it changes.
 
 use std::cell::RefCell;
+use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{DeclaredClass, MainThreadOnly, Message, define_class, msg_send};
+use objc2_core_foundation::{CFArray, CFDate, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString,
     NSURLResponse, NSUUID,
+};
+use objc2_security::{
+    SecCertificate, SecTrustResultType, kSecOIDSubjectAltName, kSecPropertyKeyLabel,
+    kSecPropertyKeyValue,
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigation, WKNavigationAction,
@@ -325,6 +334,134 @@ pub fn run_in_quill_world(web_view: &WKWebView, js: &str) {
             &source, None, &world, None,
         );
     }
+}
+
+/// One certificate of a page's chain.
+#[derive(Debug)]
+pub struct Certificate {
+    pub subject: String,
+    /// Unix seconds.
+    pub not_before: Option<f64>,
+    pub not_after: Option<f64>,
+    /// Issued by itself: a root, or a self-signed leaf.
+    pub self_issued: bool,
+}
+
+/// The certificates WebKit checked for the page a tab shows.
+#[derive(Debug)]
+pub struct PageTrust {
+    /// WebKit's verdict; `None` when it left no result to read.
+    pub trusted: Option<bool>,
+    /// Every resource of the page came over https; `None` while loading,
+    /// when WebKit already reports on the page being loaded.
+    pub only_secure_content: Option<bool>,
+    /// Leaf first, then each issuer up to the anchor.
+    pub chain: Vec<Certificate>,
+    /// The leaf's subjectAltName DNS names.
+    pub dns_names: Vec<String>,
+}
+
+/// Seconds from CFAbsoluteTime's epoch (2001-01-01) back to 1970-01-01.
+const CF_EPOCH: f64 = 978_307_200.0;
+
+/// The chain of the page `web_view` has committed, or `None` when that page
+/// didn't come over https.
+pub fn page_trust(web_view: &WKWebView) -> Option<PageTrust> {
+    let _mtm = MainThreadMarker::new().expect("server trust off the main thread");
+    // SAFETY: on the main thread with a live web view; plain getters.
+    let (trust, only_secure_content) = unsafe {
+        let loading = web_view.isLoading();
+        (
+            web_view.serverTrust()?,
+            (!loading).then(|| web_view.hasOnlySecureContent()),
+        )
+    };
+    let mut result = SecTrustResultType::Invalid;
+    // SAFETY: `result` is a valid out pointer. This reads the result of
+    // WebKit's own evaluation and never evaluates (which can do network I/O).
+    unsafe { trust.trust_result(NonNull::from(&mut result)) };
+    let trusted = match result {
+        SecTrustResultType::Proceed | SecTrustResultType::Unspecified => Some(true),
+        SecTrustResultType::Invalid => None,
+        _ => Some(false),
+    };
+    // An unevaluated trust would be evaluated by the chain call, here on the main thread.
+    let chain = trusted.and_then(|_| {
+        // SAFETY: live, already evaluated trust object; returns a new array we own.
+        unsafe { trust.certificate_chain() }
+    });
+    let chain = chain.map_or(Vec::new(), |chain| {
+        cf_items(chain)
+            .filter_map(|item| item.downcast::<SecCertificate>().ok())
+            .collect::<Vec<_>>()
+    });
+    Some(PageTrust {
+        trusted,
+        only_secure_content,
+        dns_names: chain.first().map_or(Vec::new(), |leaf| dns_names(leaf)),
+        chain: chain.iter().map(|c| certificate(c)).collect(),
+    })
+}
+
+fn certificate(cert: &SecCertificate) -> Certificate {
+    // SAFETY: plain getters on a live certificate; each returns a new object we own.
+    unsafe {
+        let unix = |date: Option<CFRetained<CFDate>>| date.map(|d| d.absolute_time() + CF_EPOCH);
+        let issuer = cert.normalized_issuer_sequence().map(|d| d.to_vec());
+        let subject = cert.normalized_subject_sequence().map(|d| d.to_vec());
+        Certificate {
+            subject: cert
+                .subject_summary()
+                .map_or(String::new(), |s| s.to_string()),
+            not_before: unix(cert.not_valid_before_date()),
+            not_after: unix(cert.not_valid_after_date()),
+            self_issued: issuer.is_some() && issuer == subject,
+        }
+    }
+}
+
+/// The DNS names in a certificate's subjectAltName extension. The values come
+/// from the server's certificate, so every level is type-checked.
+fn dns_names(cert: &SecCertificate) -> Vec<String> {
+    // SAFETY: constant CFStrings that Security.framework defines.
+    let (oid, label_key, value_key) = unsafe {
+        (
+            kSecOIDSubjectAltName,
+            kSecPropertyKeyLabel,
+            kSecPropertyKeyValue,
+        )
+    };
+    let keys = CFArray::from_objects(&[oid]);
+    // SAFETY: a live certificate and an array of OID strings, as the API takes;
+    // a null error pointer is allowed.
+    let Some(values) = (unsafe { cert.values(Some(keys.as_ref()), ptr::null_mut()) }) else {
+        return Vec::new();
+    };
+    let Some(names) = cf_dict(values)
+        .get(oid)
+        .and_then(|e| cf_dict(e.downcast().ok()?).get(value_key))
+        .and_then(|v| v.downcast::<CFArray>().ok())
+    else {
+        return Vec::new();
+    };
+    cf_items(names)
+        .filter_map(|entry| {
+            let entry = cf_dict(entry.downcast().ok()?);
+            let label = entry.get(label_key)?.downcast::<CFString>().ok()?;
+            let value = entry.get(value_key)?.downcast::<CFString>().ok()?;
+            (label.to_string() == "DNS Name").then(|| value.to_string())
+        })
+        .collect()
+}
+
+fn cf_items(array: CFRetained<CFArray>) -> impl Iterator<Item = CFRetained<CFType>> {
+    // SAFETY: the arrays Security.framework returns hold CF objects only.
+    unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(array) }.into_iter()
+}
+
+fn cf_dict(dict: CFRetained<CFDictionary>) -> CFRetained<CFDictionary<CFType, CFType>> {
+    // SAFETY: the dictionaries Security.framework returns hold CF objects only.
+    unsafe { CFRetained::cast_unchecked(dict) }
 }
 
 pub type RuleList = Retained<WKContentRuleList>;
