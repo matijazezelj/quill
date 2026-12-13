@@ -30,6 +30,8 @@ const DATA_STORE_ID: [u8; 16] = [
 ];
 const STRIP_HEIGHT: f64 = 24.0;
 const CMDLINE_HEIGHT: f64 = 30.0;
+const COMPLETION_ROWS: usize = 8;
+const COMPLETION_ROW_HEIGHT: f64 = 24.0;
 const MAX_CLOSED: usize = 10;
 const MAX_IPC_LEN: usize = 16 * 1024;
 const MAX_URL_LEN: usize = 8 * 1024;
@@ -110,6 +112,8 @@ enum Mode {
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum CmdLineMsg {
     Submit { text: String },
+    Complete { text: String },
+    SwitchTab { tab: u64 },
     Cancel,
 }
 
@@ -290,9 +294,19 @@ fn strip_bounds(window: &Window) -> Rect {
     rect(0.0, 0.0, w, STRIP_HEIGHT)
 }
 
-fn cmdline_bounds(window: &Window) -> Rect {
+/// The command line grows upward by one row per completion shown.
+fn cmdline_bounds(window: &Window, rows: usize) -> Rect {
     let (w, h) = window_size(window);
-    rect(0.0, (h - CMDLINE_HEIGHT).max(0.0), w, CMDLINE_HEIGHT)
+    let height = (CMDLINE_HEIGHT + rows as f64 * COMPLETION_ROW_HEIGHT).min(h);
+    rect(0.0, h - height, w, height)
+}
+
+/// Whether every (lowercase) word appears in the title or the URL.
+fn matches_words(words: &[String], title: &str, url: &str) -> bool {
+    let (title, url) = (title.to_lowercase(), url.to_lowercase());
+    words
+        .iter()
+        .all(|w| title.contains(w.as_str()) || url.contains(w.as_str()))
 }
 
 fn copy_to_clipboard(text: &str) {
@@ -395,6 +409,8 @@ struct Browser {
     cmdline: WebView,
     /// Some(new_tab) while the command line is open.
     cmdline_target: Option<bool>,
+    /// Completion rows the command line is showing.
+    cmdline_rows: usize,
     history: history::History,
     session_path: PathBuf,
     downloads_dir: PathBuf,
@@ -443,7 +459,7 @@ impl Browser {
         let cmdline = build_ui_webview(
             &window,
             CMDLINE_HTML,
-            cmdline_bounds(&window),
+            cmdline_bounds(&window, 0),
             false,
             move |m| {
                 let _ = p.send_event(UserEvent::CmdLine(m));
@@ -460,6 +476,7 @@ impl Browser {
             strip,
             cmdline,
             cmdline_target: None,
+            cmdline_rows: 0,
             history,
             session_path,
             downloads_dir: directories::UserDirs::new()
@@ -750,10 +767,11 @@ impl Browser {
             String::new()
         };
         self.cmdline_target = Some(new_tab);
+        self.cmdline_rows = 0;
         // Re-adding the view moves it above tabs created after it.
         let ns_window = self.cmdline.ns_window();
         let _ = self.cmdline.reparent(&*ns_window as *const _ as *mut _);
-        let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window));
+        let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window, 0));
         let _ = self.cmdline.set_visible(true);
         let _ = self.cmdline.focus();
         let prompt = if new_tab { "tabOpen" } else { "open" };
@@ -767,8 +785,53 @@ impl Browser {
         let _ = self.cmdline.evaluate_script(&js);
     }
 
+    /// Open tabs, then history, whose title or URL contains every word typed. Each
+    /// URL appears once; an open tab is listed rather than its history entry.
+    fn complete(&mut self, text: &str) {
+        let words: Vec<String> = text
+            .split_whitespace()
+            .take(8)
+            .map(str::to_lowercase)
+            .collect();
+        let mut items = Vec::new();
+        if !words.is_empty() && text.len() <= MAX_URL_LEN {
+            for (i, tab) in self.tabs.iter().enumerate() {
+                if i != self.active && matches_words(&words, &tab.title, &tab.url) {
+                    items.push(
+                        serde_json::json!({ "tab": tab.id, "title": tab.title, "url": tab.url }),
+                    );
+                }
+            }
+            items.truncate(COMPLETION_ROWS);
+            let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
+            match self.history.complete(&word_refs, COMPLETION_ROWS * 2) {
+                Ok(entries) => {
+                    for e in entries {
+                        if items.len() == COMPLETION_ROWS {
+                            break;
+                        }
+                        if !self.tabs.iter().any(|t| t.url == e.url) {
+                            items.push(serde_json::json!({ "title": e.title, "url": e.url }));
+                        }
+                    }
+                }
+                Err(e) => eprintln!("{APP_NAME}: history: {e}"),
+            }
+        }
+        self.cmdline_rows = items.len();
+        let _ = self
+            .cmdline
+            .set_bounds(cmdline_bounds(&self.window, self.cmdline_rows));
+        let js = format!(
+            "showCompletions({})",
+            serde_json::to_string(&items).unwrap()
+        );
+        let _ = self.cmdline.evaluate_script(&js);
+    }
+
     fn close_cmdline(&mut self) {
         self.cmdline_target = None;
+        self.cmdline_rows = 0;
         let _ = self.cmdline.set_visible(false);
         let _ = self.tabs[self.active].webview.focus();
     }
@@ -872,7 +935,9 @@ impl Browser {
             let _ = tab.webview.set_bounds(bounds);
         }
         let _ = self.strip.set_bounds(strip_bounds(&self.window));
-        let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window));
+        let _ = self
+            .cmdline
+            .set_bounds(cmdline_bounds(&self.window, self.cmdline_rows));
     }
 
     fn index_of(&self, id: u64) -> Option<usize> {
@@ -1029,6 +1094,17 @@ impl Browser {
                         } else {
                             let _ = self.tabs[self.active].webview.load_url(&url);
                         }
+                    }
+                }
+                Ok(CmdLineMsg::Complete { text }) => {
+                    if self.cmdline_target.is_some() {
+                        self.complete(&text);
+                    }
+                }
+                Ok(CmdLineMsg::SwitchTab { tab }) => {
+                    self.close_cmdline();
+                    if let Some(index) = self.index_of(tab) {
+                        self.activate(index);
                     }
                 }
                 Ok(CmdLineMsg::Cancel) => self.close_cmdline(),
@@ -1242,7 +1318,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{navigation_verdict, resolve_input};
+    use super::{matches_words, navigation_verdict, resolve_input};
     use crate::config::{Search, tests::example};
     use crate::macos::{Target, Verdict};
 
@@ -1283,6 +1359,26 @@ mod tests {
         assert_eq!(v(data, new), Verdict::Refuse);
         assert_eq!(v(data, sub), Verdict::Allow);
         assert_eq!(v(data, dl), Verdict::Allow);
+    }
+
+    #[test]
+    fn tab_completion_needs_every_word() {
+        let words = |text: &str| -> Vec<String> {
+            text.split_whitespace().map(str::to_lowercase).collect()
+        };
+        let m = |text: &str| {
+            matches_words(&words(text), "Hacker News", "https://news.ycombinator.com/")
+        };
+        assert!(m("hacker"));
+        assert!(m("NEWS ycomb"));
+        assert!(m("hacker ycombinator.com"));
+        assert!(!m("hacker lobsters"));
+        assert!(matches_words(
+            &words("zürich"),
+            "Zürich – Wikipedia",
+            "https://x/"
+        ));
+        assert!(matches_words(&words("ZÜRICH"), "Zürich", "https://x/"));
     }
 
     #[test]

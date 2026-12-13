@@ -70,6 +70,8 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 
 Command line: shows `open:` (current tab) or `tabOpen:` (new tab), and the engine a keyword search will use as you type (`open [gh]:`). Enter opens, Esc closes. What the input opens is described under [Search](#search).
 
+As you type, up to 8 completions appear above the command line: open tabs whose title or URL contains every word you typed (marked `tab`), then pages from history, ranked by how often and how recently you visited them. Tab / Shift-Tab, the arrows or Ctrl-N / Ctrl-P move through them and put the URL in the line; Enter opens the selected page, or switches to the selected tab. With nothing selected, Enter opens what you typed. Completions come only from your local history and tabs; nothing you type is sent anywhere before you press Enter.
+
 Menu:
 
 | Key | Action |
