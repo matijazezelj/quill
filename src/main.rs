@@ -560,6 +560,8 @@ struct Browser {
     proxy: EventLoopProxy<UserEvent>,
     tabs: Vec<Tab>,
     active: usize,
+    /// The tab active before the current one, for `SPC z`.
+    previous: Option<u64>,
     next_id: u64,
     closed: Vec<String>,
     strip: WebView,
@@ -634,6 +636,7 @@ impl Browser {
             download_generation: 0,
             tabs: Vec::new(),
             active: 0,
+            previous: None,
             next_id: 1,
             closed: Vec::new(),
             strip,
@@ -789,6 +792,11 @@ impl Browser {
             if i != index {
                 let _ = tab.webview.set_visible(false);
             }
+        }
+        if index != self.active
+            && let Some(tab) = self.tabs.get(self.active)
+        {
+            self.previous = Some(tab.id);
         }
         self.active = index;
         let tab = &mut self.tabs[index];
@@ -1289,7 +1297,11 @@ impl Browser {
                             self.activate(number - 1);
                         }
                     }
-                    Ok(PageCmd::LastTab) => self.activate(self.tabs.len() - 1),
+                    Ok(PageCmd::LastTab) => {
+                        if let Some(i) = self.previous.and_then(|id| self.index_of(id)) {
+                            self.activate(i);
+                        }
+                    }
                     Ok(PageCmd::CloseTab) => return self.close_tab(self.active),
                     Ok(PageCmd::ReopenTab) => {
                         if let Some(url) = self.closed.pop() {
