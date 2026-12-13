@@ -609,6 +609,11 @@ pub fn tab_configuration(
         let store =
             WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(data_store_id), mtm);
         config.setWebsiteDataStore(&store);
+        // macOS lets any script open windows (here: foreground tabs) without a
+        // click; with this off, window.open needs a user gesture.
+        config
+            .preferences()
+            .setJavaScriptCanOpenWindowsAutomatically(false);
         let world = WKContentWorld::worldWithName(&world_name, mtm);
         let user_script =
             WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(

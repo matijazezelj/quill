@@ -98,7 +98,7 @@ Clicking a tab in the strip switches to it. With a single tab the strip is hidde
 
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` resolves a frame's links against that frame's base URL.
 
-Links with `target=_blank` and `window.open()` open in a new tab.
+Links with `target=_blank` and `window.open()` open in a new tab. A page can only open one in response to a click or key press; popups it opens on its own (on load, from a timer) are blocked.
 
 ## Search
 
