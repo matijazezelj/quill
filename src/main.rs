@@ -138,13 +138,23 @@ enum StripMsg {
     Focus { index: usize },
 }
 
+/// Exits with a message on stderr; a panic launched from Finder leaves no trace.
+fn fail(message: &str) -> ! {
+    eprintln!("{APP_NAME}: {message}");
+    std::process::exit(1)
+}
+
 fn data_dir() -> PathBuf {
-    let base = directories::BaseDirs::new().expect("no home directory");
+    let Some(base) = directories::BaseDirs::new() else {
+        fail("no home directory");
+    };
     let dir = base.data_dir().join(APP_NAME);
-    std::fs::create_dir_all(&dir).expect("cannot create data dir");
     // Holds history and the control socket.
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-        .expect("cannot restrict data dir");
+    if let Err(e) = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)))
+    {
+        fail(&format!("cannot set up data folder {}: {e}", dir.display()));
+    }
     dir
 }
 
@@ -656,7 +666,7 @@ impl Browser {
             session_path,
             downloads_dir: directories::UserDirs::new()
                 .and_then(|d| d.download_dir().map(Path::to_path_buf))
-                .expect("no Downloads folder"),
+                .unwrap_or_else(|| fail("no Downloads folder")),
             downloads: Vec::new(),
             in_flight: Rc::default(),
             download_status: String::new(),
@@ -1509,8 +1519,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let history =
-        history::History::open(&data_dir.join("history.db")).expect("cannot open history");
+    let history = history::History::open(&data_dir.join("history.db"))
+        .unwrap_or_else(|e| fail(&format!("cannot open history: {e}")));
 
     let event_loop: EventLoop<UserEvent> = EventLoopBuilder::with_user_event().build();
     let proxy = event_loop.create_proxy();
