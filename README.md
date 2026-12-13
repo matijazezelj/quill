@@ -62,6 +62,8 @@ A key quill acts on never reaches the page: not its keydown, and not its keypres
 | `gd` | Popup with the page's load timings: time until the request, first byte, download, dom ready, load, protocol and size |
 | `gs` | Popup with the page's TLS certificate chain: subjects, validity, the leaf's DNS names, whether WebKit trusted it, and whether all content came over https |
 | `f` / `F` | Hints: click / open link in a background tab |
+| `/` | Find in page: command line that highlights matches as you type (see [Find in page](#find-in-page)) |
+| `n` / `N` | Next / previous match of the last search, wrapping around |
 | `?` | Popup listing every key; Esc closes it |
 
 Space is the leader: it opens a popup listing its keys. Pausing half a second after `g` shows the `g` keys the same way. Esc closes the popup.
@@ -99,6 +101,14 @@ Clicking a tab in the strip switches to it. With a single tab the strip is hidde
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` resolves a frame's links against that frame's base URL.
 
 Links with `target=_blank` and `window.open()` open in a new tab. A page can only open one in response to a click or key press; popups it opens on its own (on load, from a timer) are blocked.
+
+## Find in page
+
+`/` opens the command line with a `/` prompt. As you type, every match on the page is highlighted, the current one in orange and scrolled into view, and the command line shows where you are (`3/17`, `no matches`). It starts at the first match from the top of what's on screen. Enter closes the line and keeps the matches; Esc closes it and clears them. After Enter, and after each `n` / `N`, a popup shows the search and the position (`/needle 3/17`). Esc in normal mode clears the highlights (and that popup); when another popup or a key prefix is open, the first Esc closes that.
+
+The query is plain text, not a regular expression, and smartcase: without a capital letter case is ignored, with one it must match exactly. Only text you can see is searched: not scripts, styles, text areas or hidden elements. Counting stops at 1000 matches (`1/1000+`).
+
+The query is typed in quill's own command line and handed to quill's isolated script, so page scripts don't get your keystrokes. The highlights use the CSS Custom Highlight API, which leaves the page's DOM alone, but they live in the page's document (`quill-find`): a page's script can read which text is highlighted, and so work out what you're searching for as you type, or remove the highlights. The last search belongs to the page: after a navigation `n` has nothing to repeat. Switching tabs while the line is open cancels the search.
 
 ## Search
 
@@ -223,6 +233,7 @@ npm run lint
 
 ## Known limitations
 
+- Find in page (`/`) searches the main document only: not iframes (even same-origin ones) or shadow roots. A match split across elements, such as `nee<b>dle</b>`, isn't found.
 - Hints don't reach into cross-origin iframes: their DOM can't be read from the main frame, and inject.js isn't injected into frames. While focus is in one, the title shows `[iframe]` and keys go to the frame; click the page to get them back.
 - `gh` shows the headers of the response quill saw when the page loaded; they're kept in memory only. A page restored from WebKit's back/forward cache has none until you reload it.
 - `gr` lists URLs only: WebKit doesn't tell the app each hop's status code (301, 302…). Only server redirects of the main frame are recorded, not client-side ones (meta refresh, `location =` in a script). The chain is that of the load quill saw and is kept in memory only: a page restored from the back/forward cache has none, and a reload loads the final URL directly, so the earlier hops are gone.

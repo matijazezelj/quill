@@ -15,6 +15,7 @@
   .row.sel .url { color: #cfe2ff; }
   #line { display: flex; align-items: center; height: 30px; flex: none; }
   #label { padding-left: 10px; color: #7fb4ff; white-space: nowrap; user-select: none; }
+  #count { padding-right: 10px; color: #9a9a9a; white-space: nowrap; user-select: none; }
   input {
     flex: 1; min-width: 0; height: 100%; border: 0; outline: 0;
     padding: 0 6px; background: #1e1e1e; color: #e6e6e6; font: inherit;
@@ -23,16 +24,20 @@
 </head>
 <body>
 <div id="list"></div>
-<div id="line"><span id="label"></span><input id="q" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
+<div id="line"><span id="label"></span><input id="q" spellcheck="false" autocomplete="off" autocapitalize="off"><span id="count"></span></div>
 <script>
   const q = document.getElementById("q");
   const label = document.getElementById("label");
   const list = document.getElementById("list");
+  const count = document.getElementById("count");
   const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
   let prompt = "", keys = [];
   // Completions as {tab?, title, url}; sel is the highlighted row, -1 for none,
   // and typed is the text to put back when the selection goes back to none.
   let items = [], sel = -1, typed = "";
+  // Searching the page (/): no completions, the query goes to the page as typed.
+  const FIND_DELAY_MS = 80;
+  let finding = false, findTimer = null;
   // Same rule as resolve_input: the first word is an engine key and text follows.
   const showEngine = () => {
     const m = q.value.trim().match(/^(\S+)\s+\S/);
@@ -81,6 +86,9 @@
     render();
   };
   window.openCmd = (p, text, k) => {
+    finding = false;
+    clearTimeout(findTimer);
+    count.textContent = "";
     prompt = p;
     keys = k;
     q.value = text;
@@ -92,7 +100,21 @@
     q.focus();
     q.setSelectionRange(text.length, text.length);
   };
+  window.openFind = () => {
+    openCmd("", "", []);
+    finding = true;
+    label.textContent = "/";
+  };
+  window.showFindCount = (text) => {
+    if (finding && q.value) count.textContent = text;
+  };
   q.addEventListener("input", () => {
+    if (finding) {
+      if (!q.value) count.textContent = "";
+      clearTimeout(findTimer);
+      findTimer = setTimeout(() => send({ cmd: "find", text: q.value }), FIND_DELAY_MS);
+      return;
+    }
     typed = q.value;
     sel = -1;
     render();
@@ -106,9 +128,13 @@
       e.preventDefault();
       move(next ? 1 : -1);
     } else if (e.key === "Enter") {
+      clearTimeout(findTimer);
       if (sel >= 0) choose(sel);
       else send({ cmd: "submit", text: q.value });
-    } else if (e.key === "Escape") send({ cmd: "cancel" });
+    } else if (e.key === "Escape") {
+      clearTimeout(findTimer);
+      send({ cmd: "cancel" });
+    }
   });
 </script>
 </body>

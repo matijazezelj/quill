@@ -36,6 +36,7 @@ const MAX_CLOSED: usize = 10;
 // inject.js trims what `yp` copies to fit: MAX_MESSAGE_BYTES there.
 const MAX_IPC_LEN: usize = 16 * 1024;
 const MAX_URL_LEN: usize = 8 * 1024;
+const MAX_FIND_LEN: usize = 1024;
 
 const INJECT_JS: &str = include_str!("../assets/inject.js");
 const CMDLINE_HTML: &str = include_str!("../assets/cmdline.html");
@@ -109,6 +110,17 @@ enum PageCmd {
     ShowCertificate,
     Mode { mode: Mode },
     OpenBackground { url: String },
+    OpenFind,
+    FindCount(FindCount),
+}
+
+/// Where a search stands; `done` once the command line is closed (Enter, `n`, `N`).
+#[derive(Debug, Deserialize)]
+struct FindCount {
+    current: usize,
+    total: usize,
+    capped: bool,
+    done: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Clone, Copy)]
@@ -125,8 +137,20 @@ enum Mode {
 enum CmdLineMsg {
     Submit { text: String },
     Complete { text: String },
+    Find { text: String },
     SwitchTab { tab: u64 },
     Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CmdTarget {
+    Open {
+        new_tab: bool,
+    },
+    /// Searching the page of this tab.
+    Find {
+        tab: u64,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -323,6 +347,15 @@ fn cmdline_bounds(window: &Window, rows: usize) -> Rect {
     let (w, h) = window_size(window);
     let height = (CMDLINE_HEIGHT + rows as f64 * COMPLETION_ROW_HEIGHT).min(h);
     rect(0.0, h - height, w, height)
+}
+
+/// Where a search stands, e.g. `3/17`; `current` counts from 1.
+fn find_label(current: usize, total: usize, capped: bool) -> String {
+    match total {
+        0 => "no matches".into(),
+        _ if capped => format!("{current}/{total}+"),
+        _ => format!("{current}/{total}"),
+    }
 }
 
 /// Whether every (lowercase) word appears in the title or the URL.
@@ -580,8 +613,8 @@ struct Browser {
     /// Bumped whenever `download_status` changes.
     download_generation: u64,
     cmdline: WebView,
-    /// Some(new_tab) while the command line is open.
-    cmdline_target: Option<bool>,
+    /// What the command line is open for, if it is.
+    cmdline_target: Option<CmdTarget>,
     /// Completion rows the command line is showing.
     cmdline_rows: usize,
     history: history::History,
@@ -806,6 +839,13 @@ impl Browser {
     }
 
     fn activate(&mut self, index: usize) {
+        if self.cmdline_target
+            != Some(CmdTarget::Find {
+                tab: self.tabs[index].id,
+            })
+        {
+            self.cancel_find();
+        }
         for (i, tab) in self.tabs.iter().enumerate() {
             if i != index {
                 let _ = tab.webview.set_visible(false);
@@ -968,14 +1008,6 @@ impl Browser {
         } else {
             String::new()
         };
-        self.cmdline_target = Some(new_tab);
-        self.cmdline_rows = 0;
-        // Re-adding the view moves it above tabs created after it.
-        let ns_window = self.cmdline.ns_window();
-        let _ = self.cmdline.reparent(&*ns_window as *const _ as *mut _);
-        let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window, 0));
-        let _ = self.cmdline.set_visible(true);
-        let _ = self.cmdline.focus();
         let prompt = if new_tab { "tabOpen" } else { "open" };
         let keys: Vec<&String> = self.search.engines.keys().collect();
         let js = format!(
@@ -984,7 +1016,53 @@ impl Browser {
             serde_json::to_string(&text).unwrap(),
             serde_json::to_string(&keys).unwrap()
         );
-        let _ = self.cmdline.evaluate_script(&js);
+        self.show_cmdline(CmdTarget::Open { new_tab }, &js);
+    }
+
+    fn open_find(&mut self) {
+        let tab = self.tabs[self.active].id;
+        self.show_cmdline(CmdTarget::Find { tab }, "openFind()");
+    }
+
+    fn show_cmdline(&mut self, target: CmdTarget, js: &str) {
+        self.cancel_find();
+        self.cmdline_target = Some(target);
+        self.cmdline_rows = 0;
+        // Re-adding the view moves it above tabs created after it.
+        let ns_window = self.cmdline.ns_window();
+        let _ = self.cmdline.reparent(&*ns_window as *const _ as *mut _);
+        let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window, 0));
+        let _ = self.cmdline.set_visible(true);
+        let _ = self.cmdline.focus();
+        let _ = self.cmdline.evaluate_script(js);
+    }
+
+    /// Searches the active tab's page; `done` keeps the matches and shows the
+    /// position in the page, otherwise it goes to the command line.
+    fn find(&self, text: &str, done: bool) {
+        if text.len() > MAX_FIND_LEN {
+            return;
+        }
+        // In quill's world, so page scripts don't see this call; they can still
+        // read the highlighted matches, and so work out the query, from CSS.highlights.
+        let js = format!(
+            "window.quillFind?.({}, {done})",
+            serde_json::to_string(text).unwrap()
+        );
+        macos::run_in_quill_world(&self.tabs[self.active].webview.webview(), &js);
+    }
+
+    /// Closes a search left without Enter, clearing its highlights. Doesn't
+    /// focus a tab: the caller decides what gets focus.
+    fn cancel_find(&mut self) {
+        let Some(CmdTarget::Find { tab }) = self.cmdline_target else {
+            return;
+        };
+        self.cmdline_target = None;
+        let _ = self.cmdline.set_visible(false);
+        if let Some(i) = self.index_of(tab) {
+            macos::run_in_quill_world(&self.tabs[i].webview.webview(), "window.quillFindClear?.()");
+        }
     }
 
     /// Open tabs, then history, whose title or URL contains every word typed. Each
@@ -1316,6 +1394,19 @@ impl Browser {
                     Ok(PageCmd::OpenCmdline { new_tab, prefill }) => {
                         self.open_cmdline(new_tab, prefill)
                     }
+                    Ok(PageCmd::OpenFind) => self.open_find(),
+                    Ok(PageCmd::FindCount(count)) => {
+                        let label = find_label(count.current, count.total, count.capped);
+                        let label = serde_json::to_string(&label).unwrap();
+                        if count.done {
+                            let js = format!("window.quillFindShow?.({label})");
+                            macos::run_in_quill_world(&self.tabs[index].webview.webview(), &js);
+                        } else if self.cmdline_target == Some(CmdTarget::Find { tab }) {
+                            let _ = self
+                                .cmdline
+                                .evaluate_script(&format!("showFindCount({label})"));
+                        }
+                    }
                     Ok(PageCmd::NextTab) => self.cycle(true),
                     Ok(PageCmd::PrevTab) => self.cycle(false),
                     // Numbered from 1, as in the title's [2/5].
@@ -1340,10 +1431,12 @@ impl Browser {
             }
             UserEvent::CmdLine(msg) => match serde_json::from_str::<CmdLineMsg>(&msg) {
                 Ok(CmdLineMsg::Submit { text }) => {
-                    let new_tab = self.cmdline_target == Some(true);
+                    let target = self.cmdline_target;
                     self.close_cmdline();
-                    if let Some(url) = resolve_input(&text, &self.search) {
-                        if new_tab {
+                    if let Some(CmdTarget::Find { .. }) = target {
+                        self.find(&text, true);
+                    } else if let Some(url) = resolve_input(&text, &self.search) {
+                        if target == Some(CmdTarget::Open { new_tab: true }) {
                             self.open_tab(&url);
                         } else {
                             let _ = self.tabs[self.active].webview.load_url(&url);
@@ -1351,8 +1444,13 @@ impl Browser {
                     }
                 }
                 Ok(CmdLineMsg::Complete { text }) => {
-                    if self.cmdline_target.is_some() {
+                    if let Some(CmdTarget::Open { .. }) = self.cmdline_target {
                         self.complete(&text);
+                    }
+                }
+                Ok(CmdLineMsg::Find { text }) => {
+                    if let Some(CmdTarget::Find { .. }) = self.cmdline_target {
+                        self.find(&text, false);
                     }
                 }
                 Ok(CmdLineMsg::SwitchTab { tab }) => {
@@ -1361,7 +1459,10 @@ impl Browser {
                         self.activate(index);
                     }
                 }
-                Ok(CmdLineMsg::Cancel) => self.close_cmdline(),
+                Ok(CmdLineMsg::Cancel) => {
+                    self.cancel_find();
+                    self.close_cmdline();
+                }
                 Err(e) => eprintln!("{APP_NAME}: ignored command line message: {e}"),
             },
             UserEvent::Strip(msg) => match serde_json::from_str::<StripMsg>(&msg) {
@@ -1608,8 +1709,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_REDIRECT_URL, certificate_view, cookie_names, headers_view, matches_words,
-        navigation_verdict, redirects_view, resolve_input,
+        FindCount, MAX_REDIRECT_URL, PageCmd, certificate_view, cookie_names, find_label,
+        headers_view, matches_words, navigation_verdict, redirects_view, resolve_input,
     };
     use crate::config::{Search, tests::example};
     use crate::macos::{self, Target, Verdict};
@@ -1750,6 +1851,23 @@ mod tests {
         let shown = view["hops"][0].as_str().unwrap();
         assert_eq!(shown.chars().count(), MAX_REDIRECT_URL + 1);
         assert!(shown.ends_with('…'));
+    }
+
+    #[test]
+    fn find_position() {
+        assert_eq!(find_label(0, 0, false), "no matches");
+        assert_eq!(find_label(3, 17, false), "3/17");
+        assert_eq!(find_label(1, 1000, true), "1/1000+");
+        let msg = r#"{"cmd":"find_count","current":3,"total":17,"capped":false,"done":true}"#;
+        assert!(matches!(
+            serde_json::from_str(msg),
+            Ok(PageCmd::FindCount(FindCount {
+                current: 3,
+                total: 17,
+                capped: false,
+                done: true
+            }))
+        ));
     }
 
     #[test]

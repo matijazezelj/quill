@@ -42,6 +42,9 @@
     f: ["hint: click", hint(false)],
     F: ["hint: background tab", hint(true)],
     "?": ["show all keys", () => showHelp()],
+    "/": ["search in page", { cmd: "open_find" }],
+    n: ["next match", () => findStep(1)],
+    N: ["previous match", () => findStep(-1)],
 
     " o": ["open", openCmd],
     " O": ["tab open", tabOpenCmd],
@@ -576,6 +579,135 @@
     );
   };
 
+  // ---- Find ----
+
+  const FIND_MAX = 1000;
+  // Text in these never shows on the page as it is.
+  const HIDDEN_TEXT = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "TITLE"]);
+  // CSS.highlights is per document, shared with the page: quill's names keep clear of the page's own.
+  const ALL = "quill-find";
+  const CURRENT = "quill-find-current";
+  const findSheet = sheet(`
+    ::highlight(quill-find) { background: #ffd84d; color: #000; }
+    ::highlight(quill-find-current) { background: #ff9632; color: #000; }`);
+
+  // Plain text, smartcase: a query without capitals ignores case. A space
+  // matches any run of whitespace, as the page's source may wrap lines there.
+  // A regexp and not toLowerCase, which can change the length and shift the offsets.
+  const findPattern = (query) =>
+    new RegExp(
+      query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"),
+      query === query.toLowerCase() ? "gi" : "g",
+    );
+
+  // [start, end] of each match in text.
+  const matchSpans = (text, pattern) => [...text.matchAll(pattern)].map((m) => [m.index, m.index + m[0].length]);
+
+  const textShown = (node) => {
+    const el = node.parentElement;
+    if (!el || getComputedStyle(el).visibility !== "visible") return false;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getClientRects().length > 0;
+  };
+
+  // Each text node on its own: a match across elements ("a<b>b</b>") isn't found.
+  const search = (query) => {
+    const pattern = findPattern(query);
+    const ranges = [];
+    let capped = false;
+    if (document.body) {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node; !capped && (node = walker.nextNode()); ) {
+        if (HIDDEN_TEXT.has(node.parentNode.nodeName.toUpperCase())) continue;
+        const spans = matchSpans(node.data, pattern);
+        if (!spans.length || !textShown(node)) continue;
+        for (const [start, end] of spans) {
+          if (ranges.length === FIND_MAX) {
+            capped = true;
+            break;
+          }
+          const range = document.createRange();
+          range.setStart(node, start);
+          range.setEnd(node, end);
+          ranges.push(range);
+        }
+      }
+    }
+    // Start at the first match not above the viewport, so typing doesn't jump to the top.
+    const index = Math.max(0, ranges.findIndex((r) => r.getBoundingClientRect().bottom > 0));
+    return { query, ranges, index, capped };
+  };
+
+  // The search shown on the page, and the query n and N repeat.
+  let found = null;
+  let lastQuery = "";
+  let findPopup = null;
+
+  const clearFind = () => {
+    CSS.highlights.delete(ALL);
+    CSS.highlights.delete(CURRENT);
+    found = null;
+  };
+
+  // Each scrolling box around the match, innermost first, and then the page.
+  const reveal = (range) => {
+    for (let el = range.startContainer.parentElement; el; el = el.parentElement) {
+      const page = el === document.scrollingElement;
+      if (!page && el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) continue;
+      const box = page ? { top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth } : el.getBoundingClientRect();
+      const r = range.getBoundingClientRect();
+      const top = r.top < box.top || r.bottom > box.bottom ? (r.top + r.bottom - box.top - box.bottom) / 2 : 0;
+      const left = r.left < box.left || r.right > box.right ? (r.left + r.right - box.left - box.right) / 2 : 0;
+      if (top || left) el.scrollBy({ top, left, behavior: "instant" });
+    }
+  };
+
+  const showFound = (done) => {
+    const { ranges, index, capped } = found;
+    // A page may have replaced the document's sheets since.
+    if (!document.adoptedStyleSheets.includes(findSheet)) {
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, findSheet];
+    }
+    CSS.highlights.set(ALL, new Highlight(...ranges));
+    const current = new Highlight();
+    current.priority = 1;
+    if (ranges.length) {
+      current.add(ranges[index]);
+      reveal(ranges[index]);
+    }
+    CSS.highlights.set(CURRENT, current);
+    send({ cmd: "find_count", current: ranges.length ? index + 1 : 0, total: ranges.length, capped, done });
+  };
+
+  // Called by quill (in this world only) as the query is typed, and with
+  // done when Enter is pressed.
+  window.quillFind = (query, done) => {
+    if (!query) return clearFind();
+    if (!found || found.query !== query) found = search(query);
+    if (done) lastQuery = query;
+    showFound(done);
+  };
+
+  // Called by quill (in this world only) when the search is cancelled.
+  window.quillFindClear = clearFind;
+
+  // Called by quill (in this world only) with the position after Enter, n or N.
+  window.quillFindShow = (label) => {
+    showPopup(`/${lastQuery}  ${label}`, [], { prefix: true });
+    findPopup = popup;
+  };
+
+  const findStep = (step) => {
+    if (!lastQuery) return showPopup("no search on this page yet: / searches", [], { prefix: true });
+    if (!found || found.query !== lastQuery) {
+      found = search(lastQuery);
+    } else if (found.ranges.length) {
+      found.index = (found.index + step + found.ranges.length) % found.ranges.length;
+    }
+    showFound(true);
+  };
+
   // ---- Keys ----
 
   let pending = "";
@@ -606,8 +738,10 @@
     setMode("normal");
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     if (e.key.length !== 1) {
-      if (e.key === "Escape" && (pending || popup)) {
+      if (e.key === "Escape" && (pending || popup || found?.ranges.length)) {
         consume(e);
+        // Esc closes another popup first; the search's own goes with the highlights.
+        if (!pending && (!popup || popup === findPopup)) clearFind();
         resetPending();
       }
       return;
