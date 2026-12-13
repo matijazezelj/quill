@@ -30,6 +30,7 @@
     yy: ["copy URL", { cmd: "yank_url" }],
     gh: ["show headers", { cmd: "show_headers" }],
     gr: ["show redirect chain", { cmd: "show_redirects" }],
+    gd: ["show timings", () => showTimings()],
     j: ["scroll down", scroll(() => 60)],
     k: ["scroll up", scroll(() => -60)],
     d: ["half page down", scroll(halfPage)],
@@ -426,6 +427,37 @@
     const rows = [...keysFor].map(([desc, keys]) => [keys.join(", "), desc]);
     const width = Math.max(...rows.map(([keys]) => keys.length));
     showPopup("all keys (Esc closes)", rows.map(([keys, desc]) => [keys.padEnd(width), desc]));
+  };
+
+  // Navigation Timing records the page's load, not the current moment.
+  const showTimings = () => {
+    const title = "timings of the page load (Esc closes)";
+    const t = performance.getEntriesByType("navigation")[0];
+    if (!t) return showPopup(title, [["", "no timing data for this page"]]);
+    const span = (a, b) => (b >= a ? `${Math.round(b - a)} ms` : "–");
+    // A navigation entry starts at 0, so a timestamp is the time since the navigation began.
+    const at = (v) => (v > 0 ? `${Math.round(v)} ms` : "–");
+    const rows = [["until request", at(t.requestStart)]];
+    // WebKit can leave dns and connect at fetchStart on https even for a new connection,
+    // so "until request" is the figure that always holds the setup time.
+    const split = t.domainLookupEnd > t.domainLookupStart || t.connectEnd > t.connectStart;
+    if (split) {
+      rows.push(["dns", span(t.domainLookupStart, t.domainLookupEnd)]);
+      rows.push(["connect", span(t.connectStart, t.connectEnd)]);
+      if (t.secureConnectionStart > 0) rows.push(["tls", span(t.secureConnectionStart, t.connectEnd)]);
+    }
+    rows.push(
+      ["first byte", span(t.requestStart, t.responseStart)],
+      ["download", span(t.responseStart, t.responseEnd)],
+      ["dom ready", at(t.domContentLoadedEventEnd)],
+      ["load", at(t.loadEventEnd)],
+    );
+    if (t.nextHopProtocol) rows.push(["protocol", t.nextHopProtocol]);
+    const size = t.transferSize;
+    if (size > 0) rows.push(["transferred", size < 1024 ? `${size} B` : `${Math.round(size / 1024)} KB`]);
+    if (!split) rows.push(["", "no dns/connect/tls: reused connection, cache, or not reported by WebKit"]);
+    const width = Math.max(...rows.map(([name]) => name.length));
+    showPopup(title, rows.map(([name, value]) => [name.padEnd(width), value]));
   };
 
   // Called by quill (in this world only) with the response `gh` asked for.
