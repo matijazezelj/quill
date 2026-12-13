@@ -146,8 +146,38 @@
       hookFocusedFrames();
       syncMode();
     }, 0);
+  // The page gets a key's keypress and keyup only if it got its keydown. Some
+  // pages act on keyup (YouTube's Space plays and pauses; Space clicks a
+  // focused button on keyup), and a key quill took, or one pressed before a
+  // tab switch or in the command line, must not reach them half-way.
+  const passed = new Set();
+  let tookKey = false;
+  const consume = (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    tookKey = true;
+  };
+  const onKeyDown = (e) => {
+    tookKey = false;
+    onKey(e);
+    if (!e.isTrusted) return;
+    if (tookKey) passed.delete(e.code);
+    else passed.add(e.code);
+  };
+  const onKeyRest = (e) => {
+    if (!e.isTrusted) return;
+    if (passed.has(e.code)) {
+      if (e.type === "keyup") passed.delete(e.code);
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+
   const listen = (win) => {
-    win.addEventListener("keydown", onKey, true);
+    win.addEventListener("keydown", onKeyDown, true);
+    win.addEventListener("keypress", onKeyRest, true);
+    win.addEventListener("keyup", onKeyRest, true);
     win.addEventListener("focusin", syncMode, true);
     // focusout fires before the next element gets focus.
     win.addEventListener("focusout", () => setTimeout(syncMode, 0), true);
@@ -330,8 +360,7 @@
   };
 
   const hintKey = (e) => {
-    e.preventDefault();
-    e.stopImmediatePropagation();
+    consume(e);
     if (e.key === "Escape") return stopHints();
     if (e.key === "Backspace") {
       hints.typed = hints.typed.slice(0, -1);
@@ -549,8 +578,7 @@
     if (isEditable(active)) {
       resetPending();
       if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopImmediatePropagation();
+        consume(e);
         active.blur();
         setMode("normal");
       } else {
@@ -562,8 +590,7 @@
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     if (e.key.length !== 1) {
       if (e.key === "Escape" && (pending || popup)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
+        consume(e);
         resetPending();
       }
       return;
@@ -573,8 +600,7 @@
     const isPrefix = Object.keys(bindings).some((k) => k.length > seq.length && k.startsWith(seq));
     const binding = bindings[seq];
     if (!binding && !isPrefix) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
+    consume(e);
     if (binding) {
       const action = binding[1];
       if (typeof action === "function") action();

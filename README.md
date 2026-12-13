@@ -40,6 +40,8 @@ Release builds are signed ad hoc, not notarised (that needs a Developer ID), so 
 
 Normal mode is when focus isn't in a text field. Focusing a text field (by click or by the page) switches to insert mode, shown as `[insert]` in the window title; Esc leaves it. Keys keep working when focus is inside a same-origin frame; when it's inside a cross-origin frame (a video embed, say) the title shows `[iframe]` and quill's keys do nothing until you click the page outside the frame.
 
+A key quill acts on never reaches the page: not its keydown, and not its keypress or keyup either, so Space for the leader doesn't also play or pause a YouTube video. More generally, a page only gets a key's keyup if it got its keydown, so a key pressed in another tab or the command line doesn't arrive half-way.
+
 | Key | Action |
 |---|---|
 | `o` / `O` | Command line: open in current tab / new tab |
