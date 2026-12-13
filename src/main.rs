@@ -145,7 +145,8 @@ fn data_dir() -> PathBuf {
 
 fn is_allowed_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://") || lower == "about:blank"
+    (lower.starts_with("http://") || lower.starts_with("https://") || lower == "about:blank")
+        && macos::parses_as_url(url)
 }
 
 fn has_scheme(text: &str) -> bool {
@@ -1538,7 +1539,9 @@ fn main() {
             } => false,
             Event::Opened { urls } => {
                 for url in urls {
-                    if matches!(url.scheme(), "http" | "https") && url.as_str().len() <= MAX_URL_LEN
+                    if matches!(url.scheme(), "http" | "https")
+                        && url.as_str().len() <= MAX_URL_LEN
+                        && macos::parses_as_url(url.as_str())
                     {
                         b.open_external(url.as_str());
                     } else {
@@ -1775,6 +1778,10 @@ mod tests {
         assert_eq!(r("javascript://x.y/%0Aalert(1)"), None);
         assert_eq!(r("file:///etc/passwd"), None);
         assert_eq!(r("  "), None);
+        // Foundation can't parse these, and wry would crash loading them.
+        assert_eq!(r("https://example.com:badport"), None);
+        assert_eq!(r("https://a b.com/"), None);
+        assert_eq!(r("http://[::1"), None);
     }
 
     #[test]

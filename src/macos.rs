@@ -24,7 +24,7 @@ use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{DeclaredClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_core_foundation::{CFArray, CFDate, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString,
+    MainThreadMarker, NSArray, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString, NSURL,
     NSURLResponse, NSUUID,
 };
 use objc2_security::{
@@ -121,6 +121,12 @@ struct GuardIvars {
     headers: HeadersSlot,
     pending: RefCell<Option<PendingChain>>,
     redirects: RedirectsSlot,
+}
+
+/// Whether Foundation can parse `url`: wry unwraps `NSURL::URLWithString` when
+/// loading one, so a URL it can't parse would crash quill.
+pub fn parses_as_url(url: &str) -> bool {
+    NSURL::URLWithString(&NSString::from_str(url)).is_some()
 }
 
 fn web_view_url(web_view: &WKWebView) -> Option<String> {
@@ -620,5 +626,31 @@ pub fn tab_configuration(
             &handler_name,
         );
         (config, controller)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parses_as_url;
+
+    #[test]
+    fn foundation_url_parsing() {
+        for url in [
+            "https://example.com:badport",
+            "https://a b.com/",
+            "https://[::1",
+            "https://ex%ample.com",
+        ] {
+            assert!(!parses_as_url(url), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "http://localhost:8080/a?b=c#d",
+            "https://[::1]:8443/",
+            "about:blank",
+            "https://duckduckgo.com/?q=%C4%8Devapi",
+        ] {
+            assert!(parses_as_url(url), "{url}");
+        }
     }
 }

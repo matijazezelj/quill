@@ -105,7 +105,7 @@ Links with `target=_blank` and `window.open()` open in a new tab.
 The command line, the control socket's `open` (and so Raycast's Open URL) and `quill <arg>` all turn input into a URL the same way, in this order:
 
 1. If the input has more than one word and the first word is exactly (case-sensitive) an engine key, the rest is searched with that engine: `gh tokio UnixListener`. A key on its own (`gh`) is not a keyword search.
-2. Otherwise a URL with a scheme, or a single word that is `host.tld[/...]`, `localhost[:port]` or an IPv4 address, is opened (`https://` added when there's no scheme). Only http(s) and `about:blank` are allowed; `file:`, `javascript://` etc. are refused, and `javascript:alert(1)` (no `//`) is searched as text.
+2. Otherwise a URL with a scheme, or a single word that is `host.tld[/...]`, `localhost[:port]` or an IPv4 address, is opened (`https://` added when there's no scheme). Only http(s) and `about:blank` are allowed; `file:`, `javascript://` etc. are refused, and `javascript:alert(1)` (no `//`) is searched as text. A URL macOS can't parse (`https://a b.com/`, `https://example.com:badport`) is refused too.
 3. Anything else is searched with the default engine, DuckDuckGo unless configured.
 
 Engines are set in `~/Library/Application Support/quill/config.json`, read once at startup (restart quill after editing it):
@@ -127,7 +127,7 @@ Engines are set in `~/Library/Application Support/quill/config.json`, read once 
 
 ## Session
 
-Open tabs (URL and title) and the active tab are saved to `session.json` after every change, so a crash loses nothing, and restored on launch. Only the active tab loads at startup; the others load when you first switch to them. Closing the last tab clears the session; Cmd-Q keeps it. `quill <url>` restores the session and opens the URL in a new tab. Per-tab back/forward history is not restored.
+Open tabs (URL and title) and the active tab are saved to `session.json` after every change, so a crash loses nothing, and restored on launch. A saved URL that is no longer allowed or can't be parsed is dropped. Only the active tab loads at startup; the others load when you first switch to them. Closing the last tab clears the session; Cmd-Q keeps it. `quill <url>` restores the session and opens the URL in a new tab. Per-tab back/forward history is not restored.
 
 ## Downloads
 
