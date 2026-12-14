@@ -27,7 +27,7 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
     scripts/install-linux.sh     # release build into ~/.local/bin, launcher entry, icon, block lists
 
-The launcher entry (`quill.desktop`) registers quill for http and https, so it can be made the default browser (`xdg-settings set default-web-browser quill.desktop`). While quill runs, a second `quill <url>` hands the URL to it over the control socket, where it opens in a new tab, and exits.
+The launcher entry (`quill.desktop`) registers quill for http and https, so it can be made the default browser (`xdg-settings set default-web-browser quill.desktop`). While quill runs, a second `quill <url>` hands the URL to it over the control socket, where it opens in a new tab, and exits. Arguments that start with `-` are ignored, so a launcher's options for other browsers (such as `--incognito`) aren't searched as text; quill has no private mode.
 
 Everything in this README applies, with these differences:
 
