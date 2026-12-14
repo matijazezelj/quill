@@ -279,10 +279,15 @@ fn resolve_input(text: &str, search: &config::Search) -> Option<String> {
     }
 }
 
+/// The URL or search text quill was started with: its first argument that
+/// isn't an option. Launchers pass options meant for other browsers (a
+/// private window's `--incognito`), which must not end up searched as text.
+fn start_input(args: impl Iterator<Item = String>) -> Option<String> {
+    args.skip(1).find(|arg| !arg.starts_with('-'))
+}
+
 fn arg_url(search: &config::Search) -> Option<String> {
-    std::env::args()
-        .nth(1)
-        .and_then(|arg| resolve_input(&arg, search))
+    start_input(std::env::args()).and_then(|arg| resolve_input(&arg, search))
 }
 
 #[cfg(target_os = "macos")]
@@ -1685,12 +1690,14 @@ fn remove_socket(path: &Path) {
 fn main() {
     let data_dir = data_dir();
     let socket_path = data_dir.join("ctl.sock");
+    #[cfg(not(target_os = "macos"))]
+    let handed_over = start_input(std::env::args());
     let listener = match control::bind(&socket_path) {
         Ok(l) => l,
         // Already running: a URL goes to that instance, as a new tab.
         #[cfg(not(target_os = "macos"))]
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && std::env::args().len() > 1 => {
-            let url = std::env::args().nth(1).unwrap_or_default();
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && handed_over.is_some() => {
+            let url = handed_over.unwrap_or_default();
             match control::open_in_running(&socket_path, &url) {
                 Ok(()) => return,
                 Err(e) => fail(&format!("cannot open {url} in the running quill: {e}")),
@@ -1805,6 +1812,25 @@ mod tests {
     };
     use crate::config::{Search, tests::example};
     use crate::platform::{self, Target, Verdict, parses_as_url};
+
+    #[test]
+    fn options_are_not_start_input() {
+        let input = |args: &[&str]| super::start_input(args.iter().map(|a| a.to_string()));
+        assert_eq!(input(&["quill"]), None);
+        assert_eq!(
+            input(&["quill", "example.com"]).as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(input(&["quill", "--incognito"]), None);
+        assert_eq!(
+            input(&["quill", "--incognito", "https://a.example/"]).as_deref(),
+            Some("https://a.example/")
+        );
+        assert_eq!(
+            input(&["quill", "-x", "rust book", "second"]).as_deref(),
+            Some("rust book")
+        );
+    }
 
     #[test]
     fn url_parsing() {
