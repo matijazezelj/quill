@@ -1,6 +1,4 @@
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The destination must be a plain, visible file name directly inside the
 /// downloads folder; a page- or server-chosen name must not steer the file
@@ -35,7 +33,10 @@ pub fn unique_destination(path: &Path, in_flight: &[PathBuf]) -> PathBuf {
 }
 
 /// Marks a downloaded file the way browsers do, so Gatekeeper checks it on open.
+#[cfg(target_os = "macos")]
 pub fn quarantine(path: &Path) -> Result<(), String> {
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -51,11 +52,16 @@ pub fn quarantine(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Linux has no Gatekeeper and no check on open that a mark would feed.
+#[cfg(not(target_os = "macos"))]
+pub fn quarantine(_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_safe_destination, quarantine, unique_destination};
+    use super::{is_safe_destination, unique_destination};
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     #[test]
     fn skips_names_in_flight() {
@@ -110,8 +116,11 @@ mod tests {
         assert!(!is_safe_destination(&dest("a\0b.csv"), dl));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn quarantine_reports_failure() {
+        use super::quarantine;
+        use std::process::Command;
         let path = std::env::temp_dir().join(format!("quill-test-{}", std::process::id()));
         std::fs::write(&path, b"x").unwrap();
         let marked = quarantine(&path);

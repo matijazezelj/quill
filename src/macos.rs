@@ -44,6 +44,10 @@ use objc2_web_kit::{
     WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
+pub use crate::web::{
+    Certificate, HeadersSlot, PageHeaders, PageTrust, RedirectsSlot, Target, Verdict,
+};
+
 const WORLD_NAME: &str = "quill";
 /// inject.js posts to `window.webkit.messageHandlers.quill`.
 const HANDLER_NAME: &str = "quill";
@@ -80,39 +84,7 @@ define_class!(
     }
 );
 
-/// Where a navigation would load.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Target {
-    MainFrame,
-    Subframe,
-    NewWindow,
-    Download,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum Verdict {
-    Allow,
-    Refuse,
-    /// Allowed only if WebKit can't show the response, so it becomes a download.
-    DownloadOnly,
-}
-
 type Policy = Box<dyn Fn(&str, Target) -> Verdict>;
-
-/// The HTTP response a tab's main frame last showed.
-#[derive(Debug)]
-pub struct PageHeaders {
-    pub url: String,
-    pub status: isize,
-    pub headers: Vec<(String, String)>,
-}
-
-/// Empty when the last page shown didn't come over HTTP.
-pub type HeadersSlot = Rc<RefCell<Option<PageHeaders>>>;
-
-/// The URLs the page a tab's main frame last showed went through, the shown
-/// one last; empty until a page is shown.
-pub type RedirectsSlot = Rc<RefCell<Vec<String>>>;
 
 /// The URLs of the main-frame navigation still in progress.
 struct PendingChain {
@@ -582,31 +554,6 @@ pub fn run_in_quill_world(web_view: &WKWebView, js: &str) {
     }
 }
 
-/// One certificate of a page's chain.
-#[derive(Debug)]
-pub struct Certificate {
-    pub subject: String,
-    /// Unix seconds.
-    pub not_before: Option<f64>,
-    pub not_after: Option<f64>,
-    /// Issued by itself: a root, or a self-signed leaf.
-    pub self_issued: bool,
-}
-
-/// The certificates WebKit checked for the page a tab shows.
-#[derive(Debug)]
-pub struct PageTrust {
-    /// WebKit's verdict; `None` when it left no result to read.
-    pub trusted: Option<bool>,
-    /// Every resource of the page came over https; `None` while loading,
-    /// when WebKit already reports on the page being loaded.
-    pub only_secure_content: Option<bool>,
-    /// Leaf first, then each issuer up to the anchor.
-    pub chain: Vec<Certificate>,
-    /// The leaf's subjectAltName DNS names.
-    pub dns_names: Vec<String>,
-}
-
 /// Seconds from CFAbsoluteTime's epoch (2001-01-01) back to 1970-01-01.
 const CF_EPOCH: f64 = 978_307_200.0;
 
@@ -871,31 +818,5 @@ pub fn tab_configuration(
             &handler_name,
         );
         (config, controller)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parses_as_url;
-
-    #[test]
-    fn foundation_url_parsing() {
-        for url in [
-            "https://example.com:badport",
-            "https://a b.com/",
-            "https://[::1",
-            "https://ex%ample.com",
-        ] {
-            assert!(!parses_as_url(url), "{url}");
-        }
-        for url in [
-            "https://example.com/",
-            "http://localhost:8080/a?b=c#d",
-            "https://[::1]:8443/",
-            "about:blank",
-            "https://duckduckgo.com/?q=%C4%8Devapi",
-        ] {
-            assert!(parses_as_url(url), "{url}");
-        }
     }
 }

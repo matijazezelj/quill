@@ -89,6 +89,25 @@ pub fn bind(path: &Path) -> io::Result<StdListener> {
     Ok(listener)
 }
 
+/// Asks the instance listening on `path` to open `url` in a new tab. macOS
+/// hands URLs to the running app itself; elsewhere a second `quill <url>`,
+/// which is what a default browser gets, does it this way.
+#[cfg(not(target_os = "macos"))]
+pub fn open_in_running(path: &Path, url: &str) -> io::Result<()> {
+    use std::io::{BufRead, Write};
+    let mut stream = StdStream::connect(path)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+    let request = json!({ "id": 1, "cmd": "open", "url": url, "new_tab": true });
+    stream.write_all(format!("{request}\n").as_bytes())?;
+    let mut reply = String::new();
+    io::BufReader::new(stream).read_line(&mut reply)?;
+    match serde_json::from_str::<Value>(&reply) {
+        Ok(reply) if reply["ok"] == true => Ok(()),
+        Ok(reply) => Err(io::Error::other(reply["error"].to_string())),
+        Err(e) => Err(io::Error::other(e)),
+    }
+}
+
 pub fn spawn(listener: StdListener, proxy: EventLoopProxy<UserEvent>) {
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
