@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    # quill only builds on macOS: it links WebKit and AppKit.
+    # The macOS build: it links WebKit and AppKit.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,3 +33,28 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+  check-linux:
+    # The Linux build: it links WebKitGTK and GTK 3. Formatting is checked once, above.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev
+
+      - name: Toolchain
+        run: rustup component add clippy
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked --release
