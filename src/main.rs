@@ -3,28 +3,42 @@ mod config;
 mod control;
 mod downloads;
 mod history;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
 mod macos;
 mod session;
+mod web;
+
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "macos")]
+use macos as platform;
 
 use std::cell::{Cell, RefCell};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+#[cfg(target_os = "macos")]
+use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use serde::Deserialize;
 use tao::dpi::{LogicalPosition, LogicalSize};
-use tao::event::{Event, StartCause, WindowEvent};
+#[cfg(target_os = "macos")]
+use tao::event::StartCause;
+use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
-use wry::{
-    NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebView, WebViewBuilder,
-    WebViewBuilderExtMacos, WebViewExtMacOS,
-};
+use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebView, WebViewBuilder};
+#[cfg(target_os = "macos")]
+use wry::{WebViewBuilderExtMacos, WebViewExtMacOS};
+#[cfg(target_os = "linux")]
+use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 
 const APP_NAME: &str = "quill";
 const START_URL: &str = "about:blank";
 // Fixed so every launch and every tab opens the same persistent WebKit store.
+#[cfg(target_os = "macos")]
 const DATA_STORE_ID: [u8; 16] = [
     0x7a, 0x51, 0x2c, 0x0e, 0x93, 0x4b, 0x4f, 0x1d, 0xa6, 0x38, 0x5e, 0xc2, 0x81, 0x0b, 0xd4, 0x6f,
 ];
@@ -61,7 +75,8 @@ enum UserEvent {
     },
     /// Clears a finished download's result, unless the status changed since.
     ClearDownloadStatus(u64),
-    Menu(MenuId),
+    /// A menu item (macOS) or its shortcut key (Linux), by id.
+    Menu(String),
     Page {
         tab: u64,
         msg: String,
@@ -183,7 +198,7 @@ fn data_dir() -> PathBuf {
 fn is_allowed_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     (lower.starts_with("http://") || lower.starts_with("https://") || lower == "about:blank")
-        && macos::parses_as_url(url)
+        && platform::parses_as_url(url)
 }
 
 fn has_scheme(text: &str) -> bool {
@@ -270,6 +285,7 @@ fn arg_url(search: &config::Search) -> Option<String> {
         .and_then(|arg| resolve_input(&arg, search))
 }
 
+#[cfg(target_os = "macos")]
 fn build_menu() -> Menu {
     let app = Submenu::with_items(
         APP_NAME,
@@ -397,7 +413,7 @@ fn cookie_names(value: &str) -> String {
 }
 
 /// What `g h` shows: the headers of the page in the tab, if quill saw its response.
-fn headers_view(saved: Option<&macos::PageHeaders>, committed_url: &str) -> serde_json::Value {
+fn headers_view(saved: Option<&platform::PageHeaders>, committed_url: &str) -> serde_json::Value {
     let Some(page) = saved.filter(|p| p.url == committed_url) else {
         return serde_json::json!({ "note": "no headers saved for this page; reload (r) to see them" });
     };
@@ -439,7 +455,7 @@ const MAX_CERT_TEXT: usize = 200;
 
 /// What `g s` shows for the page committed at `committed_url`, `now` in unix seconds.
 fn certificate_view(
-    trust: Option<&macos::PageTrust>,
+    trust: Option<&platform::PageTrust>,
     committed_url: &str,
     now: f64,
 ) -> serde_json::Value {
@@ -503,6 +519,10 @@ fn certificate_view(
     })
 }
 
+#[cfg(target_os = "linux")]
+use platform::copy_to_clipboard;
+
+#[cfg(target_os = "macos")]
 fn copy_to_clipboard(text: &str) {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -520,8 +540,8 @@ fn copy_to_clipboard(text: &str) {
 
 /// What pages may load, per target. User-entered and external URLs go through
 /// `is_allowed_url` instead and never get blob: or data:.
-fn navigation_verdict(url: &str, target: macos::Target) -> macos::Verdict {
-    use macos::{Target, Verdict};
+fn navigation_verdict(url: &str, target: platform::Target) -> platform::Verdict {
+    use platform::{Target, Verdict};
     let lower = url.to_ascii_lowercase();
     let web = lower.starts_with("http://") || lower.starts_with("https://");
     let (blob, data) = (lower.starts_with("blob:"), lower.starts_with("data:"));
@@ -549,36 +569,53 @@ fn allow_navigation(url: &str) -> bool {
     ok
 }
 
+/// What web views are created in: the window itself on macOS, a GTK
+/// container inside it on Linux, where wry can't put a view straight into a
+/// Wayland window.
+#[cfg(target_os = "macos")]
+type Host = Window;
+#[cfg(target_os = "linux")]
+type Host = platform::Container;
+
+fn build_in<'a>(builder: WebViewBuilder<'a>, host: &'a Host) -> wry::Result<WebView> {
+    #[cfg(target_os = "macos")]
+    return builder.build_as_child(host);
+    #[cfg(target_os = "linux")]
+    return builder.build_gtk(host);
+}
+
 /// Our own UI pages: local HTML only, never navigates anywhere.
 fn build_ui_webview(
-    window: &Window,
+    host: &Host,
     html: &str,
     bounds: Rect,
     visible: bool,
     on_msg: impl Fn(String) + 'static,
 ) -> wry::Result<WebView> {
-    WebViewBuilder::new()
+    let builder = WebViewBuilder::new()
         .with_html(html)
+        // Keeps WebKitGTK from making a second data store on disk for these two.
+        .with_incognito(cfg!(target_os = "linux"))
         .with_bounds(bounds)
         .with_visible(visible)
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(|url| url == "about:blank")
-        .with_ipc_handler(move |req| on_msg(req.into_body()))
-        .build_as_child(window)
+        .with_ipc_handler(move |req| on_msg(req.into_body()));
+    build_in(builder, host)
 }
 
 struct Tab {
     id: u64,
     /// Declared before `webview` so it stops observing before the web view goes.
-    _url_watch: macos::UrlWatch,
+    _url_watch: platform::UrlWatch,
     webview: WebView,
     /// Declared after `webview` so it's dropped after it.
-    _nav_guard: macos::NavGuard,
+    _nav_guard: platform::NavGuard,
     /// The response its main frame last showed, kept by the navigation guard.
-    headers: macos::HeadersSlot,
+    headers: platform::HeadersSlot,
     /// The server redirects its main frame last went through, kept by the navigation guard.
-    redirects: macos::RedirectsSlot,
-    content: macos::ContentController,
+    redirects: platform::RedirectsSlot,
+    content: platform::ContentController,
     title: String,
     url: String,
     /// Loaded once the initial about:blank has committed, so the tab already has
@@ -596,10 +633,16 @@ struct Tab {
 }
 
 /// A loaded set of block lists: (generation, identifiers, the lists that loaded, why others failed).
-type StagedRules = (u64, Vec<String>, Vec<macos::RuleList>, Option<String>);
+type StagedRules = (u64, Vec<String>, Vec<platform::RuleList>, Option<String>);
 
 struct Browser {
     window: Window,
+    /// Holds every web view.
+    #[cfg(target_os = "linux")]
+    container: platform::Container,
+    /// The persistent WebKit session all tabs share.
+    #[cfg(target_os = "linux")]
+    web_context: wry::WebContext,
     proxy: EventLoopProxy<UserEvent>,
     tabs: Vec<Tab>,
     active: usize,
@@ -621,12 +664,12 @@ struct Browser {
     session_path: PathBuf,
     /// Destinations of the downloads in progress, oldest first.
     in_flight: Rc<RefCell<Vec<PathBuf>>>,
-    downloads: macos::Downloads,
+    downloads: platform::Downloads,
     download_status: String,
     /// Installed block lists: (identifier without the allowlist tag, file).
     blocklists: Vec<(String, PathBuf)>,
     /// The rule lists every tab uses.
-    rule_lists: Vec<macos::RuleList>,
+    rule_lists: Vec<platform::RuleList>,
     unblocked: blocking::Allowlist,
     /// Bumped by every `load_blocking`; only the latest set of lists is used.
     blocking_generation: u64,
@@ -648,20 +691,20 @@ impl Browser {
         unblocked: blocking::Allowlist,
         search: config::Search,
     ) -> Self {
+        #[cfg(target_os = "linux")]
+        let container = platform::container(&window);
+        #[cfg(target_os = "linux")]
+        let host = &container;
+        #[cfg(target_os = "macos")]
+        let host = &window;
         let p = proxy.clone();
-        let strip = build_ui_webview(
-            &window,
-            TABSTRIP_HTML,
-            strip_bounds(&window),
-            true,
-            move |m| {
-                let _ = p.send_event(UserEvent::Strip(m));
-            },
-        )
+        let strip = build_ui_webview(host, TABSTRIP_HTML, strip_bounds(&window), true, move |m| {
+            let _ = p.send_event(UserEvent::Strip(m));
+        })
         .expect("cannot create tab strip");
         let p = proxy.clone();
         let cmdline = build_ui_webview(
-            &window,
+            host,
             CMDLINE_HTML,
             cmdline_bounds(&window, 0),
             false,
@@ -675,7 +718,7 @@ impl Browser {
             .unwrap_or_else(|| fail("no Downloads folder"));
         let in_flight: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
         let (taken, p1, p2) = (in_flight.clone(), proxy.clone(), proxy.clone());
-        let downloads = macos::downloads(
+        let downloads = platform::downloads(
             move |tab, url, name| {
                 let path = downloads_dir.join(name);
                 if !downloads::is_safe_destination(&path, &downloads_dir) {
@@ -697,6 +740,10 @@ impl Browser {
         );
         Browser {
             window,
+            #[cfg(target_os = "linux")]
+            container,
+            #[cfg(target_os = "linux")]
+            web_context: platform::web_context(&data_dir()),
             proxy,
             strip_shown: Cell::new(true),
             download_generation: 0,
@@ -735,12 +782,33 @@ impl Browser {
             self.proxy.clone(),
             self.proxy.clone(),
         );
-        let (config, content) = macos::tab_configuration(DATA_STORE_ID, INJECT_JS, move |msg| {
+        let on_page_msg = move |msg| {
             let _ = p1.send_event(UserEvent::Page { tab: id, msg });
-        });
-        let webview = WebViewBuilder::new()
-            .with_webview_configuration(config)
-            .with_url(START_URL)
+        };
+        #[cfg(target_os = "macos")]
+        let (builder, content, host) = {
+            let (config, content) =
+                platform::tab_configuration(DATA_STORE_ID, INJECT_JS, on_page_msg);
+            let builder = WebViewBuilder::new()
+                .with_webview_configuration(config)
+                .with_url(START_URL)
+                // Only a fallback: the navigation guard decides first.
+                .with_navigation_handler(|url| allow_navigation(&url))
+                // Having a handler makes wry turn attachments into downloads; the
+                // navigation guard then hands them to `self.downloads`, so wry's own
+                // download delegate never sees one, and would refuse it if it did.
+                .with_download_started_handler(|_, _| false);
+            (builder, content, &self.window)
+        };
+        // wry's navigation and download handlers stay out on Linux, where they
+        // would answer before the navigation guard, which does both jobs there.
+        // The first load waits until inject.js is in place, below.
+        #[cfg(target_os = "linux")]
+        let (builder, host) = (
+            WebViewBuilder::new_with_web_context(&mut self.web_context),
+            &self.container,
+        );
+        let builder = builder
             .with_bounds(tab_bounds(&self.window, self.strip_shown.get()))
             .with_visible(false)
             .with_devtools(cfg!(debug_assertions))
@@ -748,17 +816,11 @@ impl Browser {
                 eprintln!("{APP_NAME}: denied permission request: {kind:?}");
                 PermissionResponse::Deny
             })
-            // Only a fallback: the navigation guard decides first.
-            .with_navigation_handler(|url| allow_navigation(&url))
             // target=_blank and window.open become a new tab in this window.
             .with_new_window_req_handler(move |url, _| {
                 let _ = p4.send_event(UserEvent::NewWindow { tab: id, url });
                 NewWindowResponse::Deny
             })
-            // Having a handler makes wry turn attachments into downloads; the
-            // navigation guard then hands them to `self.downloads`, so wry's own
-            // download delegate never sees one, and would refuse it if it did.
-            .with_download_started_handler(|_, _| false)
             .with_document_title_changed_handler(move |title| {
                 let _ = p2.send_event(UserEvent::Title { tab: id, title });
             })
@@ -767,12 +829,13 @@ impl Browser {
                     PageLoadEvent::Started => UserEvent::Committed { tab: id, url },
                     PageLoadEvent::Finished => UserEvent::Url { tab: id, url },
                 });
-            })
-            .build_as_child(&self.window)
-            .expect("cannot create webview");
-        let headers = macos::HeadersSlot::default();
-        let redirects = macos::RedirectsSlot::default();
-        let nav_guard = macos::guard_navigation(
+            });
+        let webview = build_in(builder, host).expect("cannot create webview");
+        #[cfg(target_os = "linux")]
+        let content = platform::tab_content(&webview.webview(), INJECT_JS, on_page_msg);
+        let headers = platform::HeadersSlot::default();
+        let redirects = platform::RedirectsSlot::default();
+        let nav_guard = platform::guard_navigation(
             &webview.webview(),
             navigation_verdict,
             headers.clone(),
@@ -780,10 +843,12 @@ impl Browser {
             &self.downloads,
             id,
         );
-        macos::set_rule_lists(&content, &self.rule_lists);
-        let url_watch = macos::watch_url(&webview.webview(), move |url| {
+        platform::set_rule_lists(&content, &self.rule_lists);
+        let url_watch = platform::watch_url(&webview.webview(), move |url| {
             let _ = p5.send_event(UserEvent::UrlChanged { tab: id, url });
         });
+        #[cfg(target_os = "linux")]
+        let _ = webview.load_url(START_URL);
         Tab {
             id,
             _url_watch: url_watch,
@@ -921,11 +986,11 @@ impl Browser {
             .collect();
         let ids: Vec<String> = lists.iter().map(|(id, _)| id.clone()).collect();
         let remaining = Rc::new(std::cell::Cell::new(lists.len()));
-        let loaded: Rc<RefCell<Vec<macos::RuleList>>> = Rc::default();
+        let loaded: Rc<RefCell<Vec<platform::RuleList>>> = Rc::default();
         let failed: Rc<RefCell<Vec<String>>> = Rc::default();
         let (staged, proxy, staged_ids) =
             (self.staged_rules.clone(), self.proxy.clone(), ids.clone());
-        macos::load_rule_lists(
+        platform::load_rule_lists(
             ids,
             move |id| {
                 let (_, path) = lists.iter().find(|(l, _)| l == id)?;
@@ -964,7 +1029,7 @@ impl Browser {
         // unless nothing is in use yet.
         if error.is_none() || self.rule_lists.is_empty() {
             for tab in &self.tabs {
-                macos::set_rule_lists(&tab.content, &lists);
+                platform::set_rule_lists(&tab.content, &lists);
             }
             self.rule_lists = lists;
             if let Some(i) = reload.and_then(|id| self.index_of(id)) {
@@ -974,7 +1039,7 @@ impl Browser {
         match error {
             Some(e) => self.blocking_status = format!("block lists failed: {e}"),
             None => {
-                macos::prune_rule_lists(blocking::ID_PREFIX, ids);
+                platform::prune_rule_lists(blocking::ID_PREFIX, ids);
                 self.blocking_status.clear();
             }
         }
@@ -1029,8 +1094,13 @@ impl Browser {
         self.cmdline_target = Some(target);
         self.cmdline_rows = 0;
         // Re-adding the view moves it above tabs created after it.
-        let ns_window = self.cmdline.ns_window();
-        let _ = self.cmdline.reparent(&*ns_window as *const _ as *mut _);
+        #[cfg(target_os = "macos")]
+        {
+            let ns_window = self.cmdline.ns_window();
+            let _ = self.cmdline.reparent(&*ns_window as *const _ as *mut _);
+        }
+        #[cfg(target_os = "linux")]
+        let _ = self.cmdline.reparent(&self.container);
         let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window, 0));
         let _ = self.cmdline.set_visible(true);
         let _ = self.cmdline.focus();
@@ -1049,7 +1119,7 @@ impl Browser {
             "window.quillFind?.({}, {done})",
             serde_json::to_string(text).unwrap()
         );
-        macos::run_in_quill_world(&self.tabs[self.active].webview.webview(), &js);
+        platform::run_in_quill_world(&self.tabs[self.active].webview.webview(), &js);
     }
 
     /// Closes a search left without Enter, clearing its highlights. Doesn't
@@ -1061,7 +1131,10 @@ impl Browser {
         self.cmdline_target = None;
         let _ = self.cmdline.set_visible(false);
         if let Some(i) = self.index_of(tab) {
-            macos::run_in_quill_world(&self.tabs[i].webview.webview(), "window.quillFindClear?.()");
+            platform::run_in_quill_world(
+                &self.tabs[i].webview.webview(),
+                "window.quillFindClear?.()",
+            );
         }
     }
 
@@ -1323,10 +1396,11 @@ impl Browser {
     /// Returns false when the browser should quit.
     fn handle(&mut self, event: UserEvent) -> bool {
         match event {
-            UserEvent::Menu(id) => match id.0.as_str() {
+            UserEvent::Menu(id) => match id.as_str() {
                 "new_tab" => self.open_cmdline(true, false),
                 "open_location" => self.open_cmdline(false, true),
                 "close_tab" => return self.close_tab(self.active),
+                "quit" => return false,
                 _ => {}
             },
             UserEvent::Page { tab, msg } => {
@@ -1366,13 +1440,13 @@ impl Browser {
                         let view = headers_view(tab.headers.borrow().as_ref(), &tab.committed_url);
                         // In quill's world: page scripts never see the headers or the call.
                         let js = format!("window.quillShowHeaders?.({view})");
-                        macos::run_in_quill_world(&tab.webview.webview(), &js);
+                        platform::run_in_quill_world(&tab.webview.webview(), &js);
                     }
                     Ok(PageCmd::ShowRedirects) => {
                         let tab = &self.tabs[index];
                         let view = redirects_view(&tab.redirects.borrow(), &tab.committed_url);
                         let js = format!("window.quillShowRedirects?.({view})");
-                        macos::run_in_quill_world(&tab.webview.webview(), &js);
+                        platform::run_in_quill_world(&tab.webview.webview(), &js);
                     }
                     Ok(PageCmd::ShowCertificate) => {
                         let tab = &self.tabs[index];
@@ -1381,10 +1455,10 @@ impl Browser {
                             .duration_since(std::time::UNIX_EPOCH)
                             .map_or(0.0, |d| d.as_secs_f64());
                         // serverTrust belongs to the committed page, like committed_url.
-                        let trust = macos::page_trust(&webview);
+                        let trust = platform::page_trust(&webview);
                         let view = certificate_view(trust.as_ref(), &tab.committed_url, now);
                         let js = format!("window.quillShowCertificate?.({view})");
-                        macos::run_in_quill_world(&webview, &js);
+                        platform::run_in_quill_world(&webview, &js);
                     }
                     Ok(PageCmd::OpenBackground { url }) => {
                         if url.len() <= MAX_URL_LEN && allow_navigation(&url) {
@@ -1400,7 +1474,7 @@ impl Browser {
                         let label = serde_json::to_string(&label).unwrap();
                         if count.done {
                             let js = format!("window.quillFindShow?.({label})");
-                            macos::run_in_quill_world(&self.tabs[index].webview.webview(), &js);
+                            platform::run_in_quill_world(&self.tabs[index].webview.webview(), &js);
                         } else if self.cmdline_target == Some(CmdTarget::Find { tab }) {
                             let _ = self
                                 .cmdline
@@ -1613,6 +1687,15 @@ fn main() {
     let socket_path = data_dir.join("ctl.sock");
     let listener = match control::bind(&socket_path) {
         Ok(l) => l,
+        // Already running: a URL goes to that instance, as a new tab.
+        #[cfg(not(target_os = "macos"))]
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && std::env::args().len() > 1 => {
+            let url = std::env::args().nth(1).unwrap_or_default();
+            match control::open_in_running(&socket_path, &url) {
+                Ok(()) => return,
+                Err(e) => fail(&format!("cannot open {url} in the running quill: {e}")),
+            }
+        }
         Err(e) => {
             eprintln!("{APP_NAME}: control socket {}: {e}", socket_path.display());
             std::process::exit(1);
@@ -1625,16 +1708,23 @@ fn main() {
     let proxy = event_loop.create_proxy();
     control::spawn(listener, proxy.clone());
     let menu_proxy = proxy.clone();
-    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
-        let _ = menu_proxy.send_event(UserEvent::Menu(event.id));
-    })));
-    let menu = build_menu();
+    #[cfg(target_os = "macos")]
+    let menu = {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+            let _ = menu_proxy.send_event(UserEvent::Menu(event.id.0));
+        })));
+        build_menu()
+    };
 
     let window = WindowBuilder::new()
         .with_title(APP_NAME)
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)
         .expect("cannot create window");
+    #[cfg(target_os = "linux")]
+    platform::shortcuts(&window, move |id| {
+        let _ = menu_proxy.send_event(UserEvent::Menu(id.to_string()));
+    });
     let session_path = data_dir.join("session.json");
     let saved = session::load(&session_path);
     let unblocked = blocking::Allowlist::load(data_dir.join("unblocked-sites.txt"));
@@ -1668,6 +1758,7 @@ fn main() {
             return;
         };
         let keep_running = match event {
+            #[cfg(target_os = "macos")]
             Event::NewEvents(StartCause::Init) => {
                 menu.init_for_nsapp();
                 true
@@ -1687,7 +1778,7 @@ fn main() {
                 for url in urls {
                     if matches!(url.scheme(), "http" | "https")
                         && url.as_str().len() <= MAX_URL_LEN
-                        && macos::parses_as_url(url.as_str())
+                        && platform::parses_as_url(url.as_str())
                     {
                         b.open_external(url.as_str());
                     } else {
@@ -1713,7 +1804,28 @@ mod tests {
         headers_view, matches_words, navigation_verdict, redirects_view, resolve_input,
     };
     use crate::config::{Search, tests::example};
-    use crate::macos::{self, Target, Verdict};
+    use crate::platform::{self, Target, Verdict, parses_as_url};
+
+    #[test]
+    fn url_parsing() {
+        for url in [
+            "https://example.com:badport",
+            "https://a b.com/",
+            "https://[::1",
+            "https://ex%ample.com",
+        ] {
+            assert!(!parses_as_url(url), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "http://localhost:8080/a?b=c#d",
+            "https://[::1]:8443/",
+            "about:blank",
+            "https://duckduckgo.com/?q=%C4%8Devapi",
+        ] {
+            assert!(parses_as_url(url), "{url}");
+        }
+    }
 
     #[test]
     fn navigation_policy() {
@@ -1758,13 +1870,13 @@ mod tests {
     fn certificate_view_rows() {
         let day = 86_400.0;
         let now = 1_000.0 * day;
-        let cert = |subject: &str, to: f64, self_issued| macos::Certificate {
+        let cert = |subject: &str, to: f64, self_issued| platform::Certificate {
             subject: subject.into(),
             not_before: Some(now - 10.0 * day),
             not_after: Some(to),
             self_issued,
         };
-        let trust = |chain, trusted| macos::PageTrust {
+        let trust = |chain, trusted| platform::PageTrust {
             trusted,
             only_secure_content: Some(true),
             chain,
@@ -1806,7 +1918,7 @@ mod tests {
         let joined = "sid=abc123; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly, theme=dark; Path=/";
         assert_eq!(cookie_names(joined), "sid=…, theme=…");
         assert_eq!(cookie_names("garbage"), "");
-        let page = macos::PageHeaders {
+        let page = platform::PageHeaders {
             url: "https://a.example/".into(),
             status: 200,
             headers: vec![

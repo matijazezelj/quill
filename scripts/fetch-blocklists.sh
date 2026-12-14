@@ -11,7 +11,14 @@
 set -euo pipefail
 cd "${0:A:h}/.."
 
-DEST=${1:-"$HOME/Library/Application Support/quill/blocklists"}
+if [[ $OSTYPE == darwin* ]]; then
+  DATA="$HOME/Library/Application Support/quill"
+else
+  DATA="${XDG_DATA_HOME:-$HOME/.local/share}/quill"
+fi
+DEST=${1:-"$DATA/blocklists"}
+# macOS has shasum, a Linux system may only have sha256sum.
+sha256() { if (( $+commands[sha256sum] )); then sha256sum $1; else shasum -a 256 $1; fi }
 TAG=$(awk '$1 == "tag" {print $2}' blocklists.lock)
 [[ $TAG =~ '^v[0-9.]+$' ]] || { echo "blocklists.lock: bad tag" >&2; exit 1; }
 BASE=https://github.com/bnema/ublock-webkit-filters/releases/download/$TAG
@@ -24,7 +31,7 @@ while read -r hash file; do
   name=${file%.json}
   LISTS+=$name
   curl -fsSL --proto '=https' -o $TMP/$file $BASE/$file
-  if [[ $(shasum -a 256 $TMP/$file | cut -d' ' -f1) != $hash ]]; then
+  if [[ $(sha256 $TMP/$file | cut -d' ' -f1) != $hash ]]; then
     echo "$file: doesn't match the hash in blocklists.lock" >&2
     exit 1
   fi

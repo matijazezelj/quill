@@ -1730,6 +1730,8 @@ version = "0.2.1"
 dependencies = [
  "block2",
  "directories",
+ "gio",
+ "gtk",
  "muda",
  "objc2",
  "objc2-core-foundation",
@@ -1741,6 +1743,8 @@ dependencies = [
  "serde_json",
  "tao",
  "tokio",
+ "url",
+ "webkit2gtk",
  "wry",
 ]
 
