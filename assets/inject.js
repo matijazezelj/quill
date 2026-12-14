@@ -11,7 +11,8 @@
   const openCmd = { cmd: "open_cmdline", new_tab: false, prefill: false };
   const tabOpenCmd = { cmd: "open_cmdline", new_tab: true, prefill: false };
   const editUrlCmd = { cmd: "open_cmdline", new_tab: false, prefill: true };
-  const hint = (background) => () => startHints(background);
+  // action: "click", "background" (open in a background tab) or "copy" (copy the link).
+  const hint = (action) => () => startHints(action);
 
   // key sequence -> [description, action]. An object action is a command for
   // Rust; a function runs in the page. " " is the leader (Space).
@@ -29,6 +30,7 @@
     r: ["reload", { cmd: "reload" }],
     yy: ["copy URL", { cmd: "yank_url" }],
     yp: ["copy last popup", () => copyPopup()],
+    yf: ["hint: copy link", hint("copy")],
     gh: ["show headers", { cmd: "show_headers" }],
     gr: ["show redirect chain", { cmd: "show_redirects" }],
     gd: ["show timings", () => showTimings()],
@@ -39,8 +41,8 @@
     u: ["half page up", scroll(() => -halfPage())],
     gg: ["top", scrollTo(() => 0)],
     G: ["bottom", scrollTo(() => document.documentElement.scrollHeight)],
-    f: ["hint: click", hint(false)],
-    F: ["hint: background tab", hint(true)],
+    f: ["hint: click", hint("click")],
+    F: ["hint: background tab", hint("background")],
     "?": ["show all keys", () => showHelp()],
     "/": ["search in page", { cmd: "open_find" }],
     n: ["next match", () => findStep(1)],
@@ -59,8 +61,8 @@
     " y": ["copy URL", { cmd: "yank_url" }],
     " b": ["toggle blocking for site", { cmd: "toggle_blocking" }],
     " z": ["last active tab", { cmd: "last_tab" }],
-    " f": ["hint: click", hint(false)],
-    " F": ["hint: background tab", hint(true)],
+    " f": ["hint: click", hint("click")],
+    " F": ["hint: background tab", hint("background")],
   };
 
   // SPC 1 … SPC 9.
@@ -310,9 +312,9 @@
     hints = null;
   };
 
-  const startHints = (background) => {
+  const startHints = (action) => {
     stopHints();
-    const selector = background ? "a[href]" : CLICKABLE;
+    const selector = action === "click" ? CLICKABLE : "a[href]";
     const targets = [];
     const top = topFrame();
     const frames = [top, ...childFrames(top)];
@@ -347,12 +349,18 @@
       return { el, label: labels[i], node };
     });
     document.documentElement.appendChild(host);
-    hints = { host, items, typed: "", background, frameWindows };
+    hints = { host, items, typed: "", action, frameWindows };
   };
 
-  const activateHint = (el, background) => {
-    if (background) {
+  const activateHint = (el, action) => {
+    if (action === "background") {
       send({ cmd: "open_background", url: el.href });
+      return;
+    }
+    if (action === "copy") {
+      const { msg, cut } = copyMessage(el.href);
+      send(msg);
+      showPopup(cut ? "copied link (cut to fit)" : "copied link", [["", el.href]], { prefix: true });
       return;
     }
     if (isEditable(el)) {
@@ -372,7 +380,7 @@
     } else {
       return;
     }
-    const { typed, items, background } = hints;
+    const { typed, items, action } = hints;
     const matches = items.filter((h) => h.label.startsWith(typed));
     if (matches.length === 0) {
       hints.typed = typed.slice(0, -1);
@@ -380,7 +388,7 @@
     }
     if (matches.length === 1 && matches[0].label === typed) {
       stopHints();
-      activateHint(matches[0].el, background);
+      activateHint(matches[0].el, action);
       return;
     }
     for (const h of items) {

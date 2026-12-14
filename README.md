@@ -62,6 +62,7 @@ A key quill acts on never reaches the page: not its keydown, and not its keypres
 | `gd` | Popup with the page's load timings: time until the request, first byte, download, dom ready, load, protocol and size |
 | `gs` | Popup with the page's TLS certificate chain: subjects, validity, the leaf's DNS names, whether WebKit trusted it, and whether all content came over https |
 | `f` / `F` | Hints: click / open link in a background tab |
+| `yf` | Hints: copy a link's URL |
 | `/` | Find in page: command line that highlights matches as you type (see [Find in page](#find-in-page)) |
 | `n` / `N` | Next / previous match of the last search, wrapping around |
 | `?` | Popup listing every key; Esc closes it |
@@ -98,7 +99,7 @@ Menu:
 
 Clicking a tab in the strip switches to it. With a single tab the strip is hidden, so the page starts at the top of the window. It comes back while there is status to show: a download in progress, its result for 5 seconds, "updating block lists…" or a block-list error.
 
-Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` resolves a frame's links against that frame's base URL.
+Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` and `yf` resolve a frame's links against that frame's base URL.
 
 Links with `target=_blank` and `window.open()` open in a new tab. A page can only open one in response to a click or key press; popups it opens on its own (on load, from a timer) are blocked.
 

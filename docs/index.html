@@ -234,7 +234,7 @@ scripts/bundle.sh install</code></pre>
     [['J'],'Next tab'],[['K'],'Previous tab'],[['x'],'Close tab'],[['X'],'Reopen closed tab (last 10)'],
     [['H'],'Back'],[['L'],'Forward'],[['r'],'Reload'],[['y','y'],'Copy URL'],[['y','p'],'Copy the last popup'],[['g','h'],'Response headers of the page'],[['g','r'],'Redirects that led to the page'],[['g','d'],'Load timings of the page'],[['g','s'],'TLS certificate of the page'],
     [['j'],'Scroll down'],[['k'],'Scroll up'],[['d'],'Half page down'],[['u'],'Half page up'],
-    [['g','g'],'Top'],[['G'],'Bottom'],[['f'],'Hints: click a link'],[['F'],'Hints: open in background tab'],
+    [['g','g'],'Top'],[['G'],'Bottom'],[['f'],'Hints: click a link'],[['F'],'Hints: open in background tab'],[['y','f'],'Hints: copy a link'],
     [['/'],'Find in page, highlighting every match'],[['n'],'Next match'],[['N'],'Previous match'],
     [['SPC','1–9'],'Go to tab 1–9'],[['SPC','z'],'Back to the previous tab'],[['SPC','b'],'Blocking off / on for this site'],[['SPC','…'],'Popup with every leader key'],[['?'],'Popup with every key'],
     [['⌘','T'],'New tab command line'],[['⌘','L'],'Command line with current URL'],[['⌘','W'],'Close tab']
@@ -247,7 +247,7 @@ scripts/bundle.sh install</code></pre>
 
   fill('features', [
     ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Keyword engines from config.json: gh tokio searches GitHub','Completes from open tabs and history, ranked by how often and recently you visited','Cmd-L / go prefill the current URL for editing']],
-    ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM and same-origin iframes; F opens in a background tab']],
+    ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM and same-origin iframes; F opens in a background tab, yf copies the link']],
     ['Tabs', ['Minimal text tab strip, click or J/K to switch','SPC 1–9 jumps to a tab, SPC z back to the one you were on','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs','Tab URLs follow single-page apps (pushState, #fragments)']],
     ['Find in page', ['/ highlights every match as you type, with a 3/17 count','Enter keeps them; n and N step through, wrapping around','Lowercase ignores case, a capital makes it exact','The query is typed in quill\'s own command line, not the page']],
     ['Inspect a page', ['g h response headers (cookie names only, not values)','g r the redirect chain that led to the page','g d DNS, connect, TLS and response timings','g s the TLS certificate chain and whether all content is https','y p copies whatever popup you last opened']],
