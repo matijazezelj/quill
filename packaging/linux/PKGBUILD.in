@@ -1,0 +1,15 @@
+pkgname=quill
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Keyboard-driven WebKit browser'
+arch=('x86_64')
+url='https://github.com/matijazezelj/quill'
+license=('LicenseRef-quill')
+depends=('webkit2gtk-4.1>=2.40' 'gtk3' 'gst-plugins-good')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/quill_${pkgver}-1_amd64.deb")
+sha256sums=('@SHA256@')
+
+package() {
+    bsdtar -xf data.tar.zst -C "$pkgdir" ./usr
+}

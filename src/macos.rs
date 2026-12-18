@@ -820,3 +820,14 @@ pub fn tab_configuration(
         (config, controller)
     }
 }
+
+// The Sparkle driver is linked only into distribution builds.
+pub fn start_updates(window: &tao::window::Window) {
+    use tao::platform::macos::WindowExtMacOS;
+
+    if let Some(driver) = objc2::runtime::AnyClass::get(c"QuillUpdates") {
+        unsafe {
+            let _: () = msg_send![driver, startWithWindow: window.ns_window().cast::<AnyObject>()];
+        }
+    }
+}

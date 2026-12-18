@@ -2,7 +2,9 @@
 
 A minimal, keyboard-driven browser for macOS (Apple Silicon) and Linux, built on wry/tao (WKWebView on macOS, WebKitGTK on Linux).
 
-Feature overview: https://matijazezelj.github.io/quill/
+[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.3.1](https://github.com/matijazezelj/quill/releases/tag/v0.3.1)
+
+**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.3.1-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
 
 ## Build and run
 
@@ -25,16 +27,29 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
 ## Linux
 
+Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.3.1, run the matching command in the download folder.
+
+| Format | Install or run |
+|---|---|
+| Ubuntu / Debian | `sudo apt install ./quill_0.3.1-1_amd64.deb` |
+| Fedora | `sudo dnf install ./quill-0.3.1-1.x86_64.rpm` |
+| Arch | `sudo pacman -U ./quill-0.3.1-1-x86_64.pkg.tar.zst` |
+| AppImage | `chmod +x quill-0.3.1-x86_64.AppImage && ./quill-0.3.1-x86_64.AppImage` |
+
+All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+) and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
+
+To build from source instead, install Rust, Bash, curl, Python 3 and the development libraries above, then run
+
     scripts/install-linux.sh     # release build into ~/.local/bin, launcher entry, icon, block lists
 
-The launcher entry (`quill.desktop`) registers quill for http and https, so it can be made the default browser (`xdg-settings set default-web-browser quill.desktop`). While quill runs, a second `quill <url>` hands the URL to it over the control socket, where it opens in a new tab, and exits. Arguments that start with `-` are ignored, so a launcher's options for other browsers (such as `--incognito`) aren't searched as text; quill has no private mode.
+The native packages and source installer add a launcher. Its entry (`quill.desktop`) registers quill for http and https, so it can be made the default browser (`xdg-settings set default-web-browser quill.desktop`). While quill runs, a second `quill <url>` hands the URL to it over the control socket, where it opens in a new tab, and exits. Arguments that start with `-` are ignored, so a launcher's options for other browsers (such as `--incognito`) aren't searched as text; quill has no private mode.
 
 Everything in this README applies, with these differences:
 
 - Data is in `~/.local/share/quill/` (or `$XDG_DATA_HOME/quill/`): the same files as on macOS, plus `webkit/` with cookies, site data and cache. Compiled block lists are in `~/.cache/quill/content-filters/`.
 - There is no menu bar. Its shortcuts are Ctrl-T (new tab), Ctrl-L (open location), Ctrl-W (close tab) and Ctrl-Q (quit, keeping the session).
-- Downloads go to the XDG downloads folder and aren't marked: there is no Gatekeeper to check them.
-- The Raycast extension and the app bundle are macOS only, and releases are built for macOS only. CI checks both systems.
+- Downloads go to the XDG downloads folder (or `~/Downloads` when unset) and aren't marked: there is no Gatekeeper to check them.
+- The Raycast extension and Sparkle updates are macOS only.
 - The WebKit code is `src/linux.rs`. WebKitGTK doesn't say which frame a navigation is for, so the table under [Security](#security) is applied in two steps: every navigation must pass the subframe column when it's requested, and the main frame's must also pass its own column when its load starts, is redirected and gets its response.
 - Sound and video need GStreamer's plugins: on Arch `gst-plugins-good` (`sudo pacman -S gst-plugins-good`), plus `gst-plugins-base`, `gst-plugins-bad` and `gst-libav` for more formats. Without them WebKitGTK ends the page's process when an audio element plays (it prints `GStreamer element autoaudiosink not found` first), which takes down ordinary sites such as news front pages, and WebKit's switches for turning media off don't prevent that. `gst-inspect-1.0 --exists autoaudiosink` tells whether the plugin is there. quill loads a page whose process ended again once, and shows a blank page instead if it ends again within a minute.
 - A page that navigates itself to a `blob:` WebKit can't show gets no download: WebKitGTK ends such a download without writing anything. `blob:` and `data:` links with a `download` attribute ("export CSV") are saved as on macOS.
@@ -42,13 +57,17 @@ Everything in this README applies, with these differences:
 
 ## Releases
 
+The macOS release app checks GitHub Releases in the background. Choose **quill → Check for Updates…** to check immediately. Click **Update to …** in the top-right of the title bar to download the update, then **Relaunch** when convenient. If you quit after the update is ready, Sparkle can install it on quit. Builds made with `cargo run`, `scripts/bundle.sh` or `scripts/bundle.sh install` stay on your local code.
+
+`scripts/bundle.sh release` includes [Sparkle](https://sparkle-project.org/) and the public key. A separate signing job uses the `SPARKLE_PRIVATE_KEY` Actions secret to sign the ZIP and generate a signed `appcast.xml` for the release. The app verifies the feed and checks the archive signature before extraction. Keep the matching EdDSA key backed up for future releases.
+
 Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` on GitHub's macOS runner, and clippy, the tests and a release build on its Ubuntu runner for the Linux side.
 
-Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml` runs `.github/workflows/release.yml`: it checks, builds and zips `quill.app` on GitHub's macOS runner, attests the zip's build provenance and publishes the release. The build runs in a job without write access; a separate publish job, which runs no project code, checks the zip's digest, then attests and publishes it. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
+Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml` runs `.github/workflows/release.yml`: it builds the macOS ZIP and Linux packages in read-only jobs. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
-    gh attestation verify quill-X.Y.Z-macos-arm64.zip -R matijazezelj/quill
+    gh attestation verify quill-0.3.1-macos-arm64.zip -R matijazezelj/quill
 
-Release builds are signed ad hoc, not notarised (that needs a Developer ID), so Gatekeeper blocks the first launch: right-click the app and choose Open, or remove the quarantine flag with `xattr -dr com.apple.quarantine`.
+Mac release builds are signed ad hoc, not notarised (that needs a Developer ID), so Gatekeeper blocks the first launch: right-click the app and choose Open, or remove the quarantine flag with `xattr -dr com.apple.quarantine`.
 
 ## Data
 
@@ -165,7 +184,7 @@ Saved to `~/Downloads` without asking, including files a page makes itself (`blo
 
 Ads and trackers are blocked with WebKit content rule lists: EasyList, EasyPrivacy, Peter Lowe's list and uBlock's filters and badware lists, as converted to WebKit's format by [bnema/ublock-webkit-filters](https://github.com/bnema/ublock-webkit-filters).
 
-The lists are pinned to one upstream release in `blocklists.lock`, which holds the release tag and a SHA-256 for each list. Downloads are checked against those hashes, not against checksums from the same release, so a changed upstream file is refused. `scripts/bundle.sh` puts the pinned lists inside `quill.app`, so blocking works straight from the release zip.
+The lists are pinned to one upstream release in `blocklists.lock`, which holds the release tag and a SHA-256 for each list. Downloads are checked against those hashes, not against checksums from the same release, so a changed upstream file is refused. `scripts/bundle.sh` puts the pinned lists inside `quill.app`, and Linux packages put them under `usr/share/quill/blocklists`. Lists installed in the user data directory take precedence on both platforms.
 
     scripts/bump-blocklists.sh v2026.12.12   # pin another release: prints rules gained and lost per list, rewrites the lock
     scripts/fetch-blocklists.sh              # install the pinned lists into the data dir

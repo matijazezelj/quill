@@ -10,10 +10,22 @@ ID=dev.quill.browser
 APP=target/release/quill.app
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
-cargo build --release --locked
+if [[ ${1:-} == release ]]; then
+  scripts/fetch-sparkle.sh
+  # Cargo doesn't track changes to object files passed to the linker.
+  obj=target/sparkle/updates-$(shasum -a 256 src/updates.m | cut -d' ' -f1).o
+  clang -arch arm64 -mmacosx-version-min=15.0 -fobjc-arc -Wall -Werror -Ftarget/sparkle -c src/updates.m -o $obj
+  cargo rustc --release --locked --target aarch64-apple-darwin -- \
+    -L framework=target/sparkle -C link-arg=$obj -C link-arg=-framework -C link-arg=Sparkle \
+    -C link-arg=-Wl,-rpath,@executable_path/../Frameworks
+  BIN=target/aarch64-apple-darwin/release/quill
+else
+  cargo build --release --locked
+  BIN=target/release/quill
+fi
 rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
-cp target/release/quill $APP/Contents/MacOS/quill
+cp $BIN $APP/Contents/MacOS/quill
 
 ICONSET=$(mktemp -d)/quill.iconset
 mkdir -p $ICONSET
@@ -49,6 +61,20 @@ cat > $APP/Contents/Info.plist <<PLIST
 </dict>
 </plist>
 PLIST
+if [[ ${1:-} == release ]]; then
+  mkdir -p $APP/Contents/Frameworks
+  cp -R target/sparkle/Sparkle.framework $APP/Contents/Frameworks/
+  cp target/sparkle/LICENSE $APP/Contents/Resources/Sparkle-LICENSE
+  plist=$APP/Contents/Info.plist
+  plutil -insert SUFeedURL -string https://github.com/matijazezelj/quill/releases/latest/download/appcast.xml $plist
+  plutil -insert SUPublicEDKey -string 'XhmXsoSjfnXDUPrfItAbOcFuFl+W2vwSYmnI0HN4fsw=' $plist
+  plutil -insert SUVerifyUpdateBeforeExtraction -bool YES $plist
+  plutil -insert SURequireSignedFeed -bool YES $plist
+  plutil -insert SURequireFeedBundleIdentifier -bool YES $plist
+  plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 $plist
+  plutil -insert SUEnableAutomaticChecks -bool YES $plist
+  plutil -insert SUAllowsAutomaticUpdates -bool NO $plist
+fi
 plutil -lint -s $APP/Contents/Info.plist
 codesign --force --sign - $APP
 echo "built $APP"

@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>quill: a keyboard-driven browser for macOS</title>
-<meta name="description" content="quill is a minimal, keyboard-driven web browser for macOS, written in Rust on WebKit: vim-style keys, link hints, ad and tracker blocking, and Raycast integration.">
+<title>quill: a keyboard-driven browser for macOS and Linux</title>
+<meta name="description" content="quill is a minimal, keyboard-driven web browser for macOS and Linux, written in Rust on WebKit: vim-style keys, link hints, ad and tracker blocking, and Raycast integration on Mac.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@500&display=swap">
@@ -86,6 +86,8 @@ video{display:block;width:100%;height:auto;margin-top:20px;border-radius:12px;ba
 .limits{border-left:4px solid var(--hint);padding:2px 0 2px 18px}
 .stack-line{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .stack-line code{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13px}
+pre{overflow:auto}
+#install pre{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px}
 footer{color:var(--soft);font-size:14px}
 </style>
 </head>
@@ -96,8 +98,8 @@ footer{color:var(--soft);font-size:14px}
     <div>
       <div class="logo" aria-hidden="true">q</div>
       <h1>quill: a browser you drive from the keyboard</h1>
-      <p>A small macOS browser in Rust on Apple's WebKit. Vim-style keys, link hints, a Space leader menu, ad and tracker blocking, and a local socket that Raycast uses to search your tabs and history.</p>
-      <div class="tags"><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Rust + WKWebView</span><span>~3,900 lines of Rust</span><span>32 MB app, 3.9 MB download</span><span>Default-browser capable</span></div>
+      <p>A small browser for macOS and Linux, built in Rust on WebKit. Follow links with Vim-style keys, press Space for commands and block ads and trackers on both platforms.</p>
+      <div class="tags"><a class="gh" href="#install">Get quill 0.3.1</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
     </div>
     <div>
       <div class="win" role="img" aria-label="Mock-up of the quill window showing link hints on a page and the Space leader popup">
@@ -127,7 +129,7 @@ footer{color:var(--soft);font-size:14px}
 </header>
 
 <nav class="jump scroll" aria-label="Sections">
-  <a href="#demo">Demo</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#memory">Size &amp; memory</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
+  <a href="#demo">Demo</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#memory">Size &amp; memory</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#linux">Linux</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
 </nav>
 
 <section class="band" id="demo">
@@ -145,6 +147,7 @@ footer{color:var(--soft);font-size:14px}
   <div class="wrap">
     <h2>Every action is a key or two</h2>
     <p>Normal mode when you're not typing in a field; focusing a field switches to insert mode (shown as <code>[insert]</code> in the title) and <kbd>Esc</kbd> leaves it. Focus in a cross-origin frame shows <code>[iframe]</code>. Space opens a popup of everything under it, and a pause after <kbd>g</kbd> does the same for the <kbd>g</kbd> keys.</p>
+    <p>On Linux, use <kbd>Ctrl</kbd> in place of <kbd>⌘</kbd> for T, L, W and Q.</p>
     <div class="keys" id="keylist"></div>
   </div>
 </section>
@@ -161,7 +164,7 @@ footer{color:var(--soft);font-size:14px}
     <h2>Ads and trackers blocked inside WebKit</h2>
     <p>quill compiles EasyList, EasyPrivacy, Peter Lowe's list and uBlock's filters and badware lists into WebKit content rule lists (about 244,000 rules). WebKit applies them before each request and hides known ad elements site by site, so blocking adds no extension and no per-page script.</p>
     <div class="flow" aria-label="How lists get into quill">
-      <span>lists pinned by hash in the repo</span><b>→</b><span>shipped inside quill.app</span><b>→</b><span>WebKit compiles once (~6 s)</span><b>→</b><span>later launches load them in ~50 ms</span>
+      <span>lists pinned by hash in the repo</span><b>→</b><span>installed with quill</span><b>→</b><span>WebKit compiles once (~6 s)</span><b>→</b><span>later launches load them in ~50 ms</span>
     </div>
     <p style="margin-top:16px"><kbd>SPC</kbd> <kbd>b</kbd> turns blocking off for a site that breaks, or back on. The choice is remembered, the tab strip shows <code>unblocked</code>, and a list that fails to compile is reported while the others keep working.</p>
   </div>
@@ -174,7 +177,7 @@ footer{color:var(--soft);font-size:14px}
     <div class="bars" id="membars"></div>
     <p class="note2">Measured 12 December 2026 on a MacBook Pro (M3 Pro, 36 GB), macOS 27.3. Pages: Wikipedia (Rust), Hacker News, a GitHub repository, MDN (HTML) and The Guardian. qutebrowser ran in a fresh profile, where its ad blocker has no lists yet. Safari wasn't measured, because it would have run with the tester's own windows and extensions. Energy use hasn't been measured yet.</p>
     <h3 style="margin-top:28px">On disk</h3>
-    <p>quill.app is 32 MB, and most of it is the block lists. The download is a 3.9 MB zip. WebKit and the Security framework come with macOS, so the quill binary is only 4.6 MB: about 3,900 lines of Rust and 950 of JavaScript and HTML.</p>
+    <p>In the 0.2.0 Mac build, the block lists accounted for 27 MB of the 32 MB app. The 0.3.1 release also bundles the Sparkle updater.</p>
     <div class="bars" id="diskbars"></div>
     <p class="note2">quill 0.2.0, December 2026. The browser's own data (history, session, settings) is a few dozen KB; WebKit's cache and site data come on top, as for any browser.</p>
   </div>
@@ -183,7 +186,8 @@ footer{color:var(--soft);font-size:14px}
 <section class="band alt" id="raycast">
   <div class="wrap">
     <h2>Raycast and scripts drive it through a local socket</h2>
-    <p>A Unix socket (owner-only, never TCP) speaks newline-delimited JSON: <code>open</code>, <code>list_tabs</code>, <code>focus_tab</code>, <code>close_tab</code>, <code>back</code>, <code>forward</code>, <code>reload</code> and <code>history_search</code>.</p>
+    <p>Scripts on both platforms can send newline-delimited JSON to a private Unix socket. It supports <code>open</code>, <code>list_tabs</code>, <code>focus_tab</code>, <code>close_tab</code>, <code>back</code>, <code>forward</code>, <code>reload</code> and <code>history_search</code>.</p>
+    <p>The Raycast extension and the example below are for macOS. On Linux, use <code>~/.local/share/quill/ctl.sock</code> or <code>$XDG_DATA_HOME/quill/ctl.sock</code> if set.</p>
     <div class="grid" id="raycastlist"></div>
     <pre style="margin-top:24px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px"><code>echo '{"id":1,"cmd":"history_search","query":"rust","limit":5}' \
   | nc -U "$HOME/Library/Application Support/quill/ctl.sock"</code></pre>
@@ -208,19 +212,36 @@ footer{color:var(--soft);font-size:14px}
   <div class="wrap">
     <h2>What it doesn't do yet</h2>
     <div class="limits"><ul id="limitlist"></ul></div>
-    <div class="stack-line"><code>wry 0.58</code><code>tao 0.38</code><code>muda</code><code>tokio</code><code>rusqlite</code><code>objc2-web-kit</code><code>objc2-security</code><code>@raycast/api</code></div>
+    <div class="stack-line"><code>wry 0.58</code><code>tao 0.38</code><code>muda</code><code>tokio</code><code>rusqlite</code><code>webkit2gtk</code><code>objc2-web-kit</code><code>objc2-security</code><code>@raycast/api</code></div>
   </div>
 </section>
 
 <section class="band alt" id="install">
   <div class="wrap">
-    <h2>Download it, or build it yourself</h2>
-    <p>Each <a href="https://github.com/matijazezelj/quill/releases">release</a> has a zip of quill.app for Apple Silicon, with a changelog and the command to verify where it came from. It's signed ad hoc, not notarised, so the first launch needs right-click → Open.</p>
-    <p>Needs macOS 15 or later on Apple Silicon and a Rust toolchain. The install script builds <code>quill.app</code>, signs it ad hoc and puts it in <code>~/Applications</code>, with the pinned block lists inside.</p>
-    <pre style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px"><code>git clone https://github.com/matijazezelj/quill.git
+    <h2>Download quill 0.3.1 or build from source</h2>
+    <div class="grid">
+      <div>
+        <h3>macOS 15+ · Apple Silicon</h3>
+        <p>Download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.3.1/quill-0.3.1-macos-arm64.zip">Mac ZIP</a>. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.3.1">release notes</a> for verification and first launch.</p>
+        <p>Upgrading from 0.3.0 or earlier? Quit quill and replace the app manually. From 0.3.1, the release app checks for updates automatically. Click <strong>Update</strong> in the title bar to download, then <strong>Relaunch</strong> when you’re ready.</p>
+        <p>The build script installs the app in <code>~/Applications</code>. You’ll need Rust installed.</p>
+        <pre><code>git clone https://github.com/matijazezelj/quill.git
 cd quill
 scripts/bundle.sh install</code></pre>
-    <p>The Raycast extension lives in <code>raycast/</code>: <code>npm install &amp;&amp; npm run dev</code>. Full details are in the <a href="https://github.com/matijazezelj/quill#readme">README</a>.</p>
+        <p>For Raycast, run <code>npm install &amp;&amp; npm run dev</code> in <code>raycast/</code>.</p>
+      </div>
+      <div id="linux">
+        <h3>Linux · WebKitGTK</h3>
+        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.3.1">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
+        <p>Build from source with Rust, Bash, curl, Python 3 and the development packages for WebKitGTK 2.40+ (4.1 API), GTK 3 and GLib 2.70+.</p>
+        <p>These commands install the libraries and build quill on Ubuntu 24.04.</p>
+        <pre><code>sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev
+git clone https://github.com/matijazezelj/quill.git
+cd quill
+scripts/install-linux.sh</code></pre>
+        <p>The installer adds <code>~/.local/bin/quill</code>, a desktop launcher and the block lists. Choose quill as your default browser in your desktop settings. <a href="https://github.com/matijazezelj/quill#linux">Linux details</a></p>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -253,7 +274,7 @@ scripts/bundle.sh install</code></pre>
     ['Inspect a page', ['g h response headers (cookie names only, not values)','g r the redirect chain that led to the page','g d DNS, connect, TLS and response timings','g s the TLS certificate chain and whether all content is https','y p copies whatever popup you last opened']],
     ['Session', ['Tabs saved after every change, so a crash loses nothing','Restored on launch; background tabs load only when you visit them','Closing the last tab clears it, Cmd-Q keeps it']],
     ['History', ['Every committed page with its title, in local SQLite','Searchable from Raycast or the socket','Nothing else is recorded']],
-    ['Downloads', ['Straight to ~/Downloads, never overwriting','Quarantine flag set, so Gatekeeper checks them','Progress and result in the tab strip','Keep going, and get flagged, after their tab is closed','Files a page makes itself (CSV exports, canvas images) work too']]
+    ['Downloads', ['Saves to your downloads folder without overwriting files','macOS marks files for Gatekeeper checks','Progress and result in the tab strip','Keep going after their tab is closed','On Linux, page-generated files need a download attribute']]
   ]);
   fill('raycastlist', [
     ['Open URL', ['URL or search as an argument or a form','Opens in a new tab and brings it to the front']],
@@ -267,7 +288,7 @@ scripts/bundle.sh install</code></pre>
   ]);
   fill('seclist', [
     ['Isolated bridge', ['quill\'s page script runs in its own WebKit content world','Page JavaScript can\'t see it, call it or tamper with it','Fake key events from a page are ignored','Keys quill acts on never reach the page, so Space doesn\'t also pause a video']],
-    ['Releases you can check', ['Built by GitHub Actions from the tagged commit, in a job without write access','Each zip carries a build provenance attestation: gh attestation verify','Block lists pinned by hash']],
+    ['Releases you can check', ['Built by GitHub Actions from the tagged commit, in a job without write access','Verify Mac and Linux downloads with gh attestation verify','Block lists pinned by hash']],
     ['Untrusted by default', ['Every message checked against an allowlist, with size caps','Pages load over http and https only; blob:, data: and srcdoc only inside iframes or as downloads','Background tabs can\'t send commands','A URL macOS can\'t parse is refused, not a crash']],
     ['Quiet about permissions', ['Camera, microphone and other permission requests are denied','Socket and data folder readable by you only','Web inspector only in debug builds']]
   ]);
@@ -279,8 +300,8 @@ scripts/bundle.sh install</code></pre>
   document.getElementById('membars').innerHTML = mem.map(([n, v, c]) =>
     `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / top * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
   document.getElementById('limitlist').innerHTML = [
-    'No passkeys or security keys (WebAuthn): that needs Apple\'s restricted browser entitlement and a Developer ID build',
-    'No password manager integration yet (planned: Vaultwarden through the bw CLI)',
+    'No passkeys or security keys on macOS (WebAuthn): that needs Apple\'s restricted browser entitlement and a Developer ID build',
+    'No password manager integration yet',
     'No bookmarks or per-site permission prompts yet',
     'Find in page skips iframes, and a match split across elements (half a word in bold) isn\'t found',
     'Downloads still running when quill quits are lost',

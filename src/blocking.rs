@@ -7,11 +7,15 @@ use std::path::{Path, PathBuf};
 pub const ID_PREFIX: &str = "quill-";
 
 /// The block lists to load, as (identifier, file): the data folder's, installed by
-/// scripts/fetch-blocklists.sh, when it has any, else the ones shipped in quill.app.
+/// scripts/fetch-blocklists.sh, when it has any, else the ones shipped with the app.
 pub fn lists(data_dir: &Path) -> Vec<(String, PathBuf)> {
+    #[cfg(target_os = "linux")]
+    let resources = "share/quill/blocklists";
+    #[cfg(target_os = "macos")]
+    let resources = "Resources/blocklists";
     let bundled = std::env::current_exe()
         .ok()
-        .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/blocklists")));
+        .and_then(|exe| Some(exe.parent()?.parent()?.join(resources)));
     let lists = std::iter::once(data_dir.join("blocklists"))
         .chain(bundled)
         .map(|dir| lists_in(&dir))

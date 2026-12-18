@@ -718,9 +718,11 @@ impl Browser {
             },
         )
         .expect("cannot create command line");
-        let downloads_dir = directories::UserDirs::new()
-            .and_then(|d| d.download_dir().map(Path::to_path_buf))
-            .unwrap_or_else(|| fail("no Downloads folder"));
+        let user_dirs = directories::UserDirs::new().unwrap_or_else(|| fail("no home folder"));
+        let downloads_dir = user_dirs
+            .download_dir()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| user_dirs.home_dir().join("Downloads"));
         let in_flight: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
         let (taken, p1, p2) = (in_flight.clone(), proxy.clone(), proxy.clone());
         let downloads = platform::downloads(
@@ -733,6 +735,8 @@ impl Browser {
                     );
                     return None;
                 }
+                #[cfg(target_os = "linux")]
+                std::fs::create_dir_all(&downloads_dir).ok()?;
                 let mut taken = taken.borrow_mut();
                 let path = downloads::unique_destination(&path, &taken);
                 taken.push(path.clone());
@@ -1768,6 +1772,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             Event::NewEvents(StartCause::Init) => {
                 menu.init_for_nsapp();
+                macos::start_updates(&b.window);
                 true
             }
             Event::WindowEvent {
