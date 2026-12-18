@@ -1,0 +1,51 @@
+name: Update Homebrew cask
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+
+concurrency: homebrew-tap
+
+jobs:
+  update:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the latest stable Mac release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          zip="quill-${tag#v}-macos-arm64.zip"
+          cd "$RUNNER_TEMP"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p "$zip"
+          gh attestation verify "$zip" -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$tag"
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+          echo "SHA256=$(sha256sum "$zip" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: matijazezelj/homebrew-tap
+          ref: main
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+
+      - name: Update the cask
+        run: |
+          sed -i -E "s/^  version .*/  version \"$VERSION\"/; s/^  sha256 .*/  sha256 \"$SHA256\"/" Casks/quill.rb
+          grep -Fx "  version \"$VERSION\"" Casks/quill.rb
+          grep -Fx "  sha256 \"$SHA256\"" Casks/quill.rb
+          if ! git diff --quiet -- Casks/quill.rb; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Update quill to $VERSION" -- Casks/quill.rb
+          fi
+          git push origin HEAD:main

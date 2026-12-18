@@ -4,6 +4,12 @@ A minimal, keyboard-driven browser for macOS (Apple Silicon) and Linux, built on
 
 [Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.3.1](https://github.com/matijazezelj/quill/releases/tag/v0.3.1)
 
+On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap](https://github.com/matijazezelj/homebrew-tap) with
+
+    brew install --cask matijazezelj/tap/quill
+
+The cask installs the same app as the Mac ZIP. See the [release notes](https://github.com/matijazezelj/quill/releases/latest) for first-launch instructions.
+
 **Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.3.1-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
 
 ## Build and run
@@ -60,6 +66,8 @@ Everything in this README applies, with these differences:
 The macOS release app checks GitHub Releases in the background. Choose **quill → Check for Updates…** to check immediately. Click **Update to …** in the top-right of the title bar to download the update, then **Relaunch** when convenient. If you quit after the update is ready, Sparkle can install it on quit. Builds made with `cargo run`, `scripts/bundle.sh` or `scripts/bundle.sh install` stay on your local code.
 
 `scripts/bundle.sh release` includes [Sparkle](https://sparkle-project.org/) and the public key. A separate signing job uses the `SPARKLE_PRIVATE_KEY` Actions secret to sign the ZIP and generate a signed `appcast.xml` for the release. The app verifies the feed and checks the archive signature before extraction. Keep the matching EdDSA key backed up for future releases.
+
+After a successful release, `.github/workflows/homebrew.yml` verifies the latest stable Mac ZIP’s build attestation and updates the version and SHA-256 in the tap. The `HOMEBREW_TAP_DEPLOY_KEY` secret grants write access to the tap only. You can also run **Update Homebrew cask** manually in GitHub Actions.
 
 Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` on GitHub's macOS runner, and clippy, the tests and a release build on its Ubuntu runner for the Linux side.
 
