@@ -1,3 +1,6 @@
+# Keep the already stripped executable byte-identical across release formats.
+%undefine __brp_strip_comment_note
+
 Name: quill
 Version: %{quill_version}
 Release: 1
