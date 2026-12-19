@@ -40,6 +40,7 @@ a{color:var(--accent)}
 .bar b{margin-left:10px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .strip{display:flex;background:#2d2e35;font-size:12px;color:#c9ccd6}
 .strip span{padding:5px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 0;border-right:1px solid #3a3b44}
+.strip span:not(.st)::before{content:"×";float:right;margin-left:4px}
 .strip .on{background:#44464f;color:#fff}
 .strip .st{flex:0 0 auto;color:var(--blue);border:0}
 .page{padding:18px 22px 64px;color:#222;font-size:14px;line-height:1.5;min-height:300px}
@@ -99,7 +100,7 @@ footer{color:var(--soft);font-size:14px}
       <div class="logo" aria-hidden="true">q</div>
       <h1>quill: a browser you drive from the keyboard</h1>
       <p>A small browser for macOS and Linux, built in Rust on WebKit. Follow links with Vim-style keys, press Space for commands and block ads and trackers on both platforms.</p>
-      <div class="tags"><a class="gh" href="#install">Get quill 0.3.2</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
+      <div class="tags"><a class="gh" href="#install">Get quill 0.3.3</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
     </div>
     <div>
       <div class="win" role="img" aria-label="Mock-up of the quill window showing link hints on a page and the Space leader popup">
@@ -218,13 +219,13 @@ footer{color:var(--soft);font-size:14px}
 
 <section class="band alt" id="install">
   <div class="wrap">
-    <h2>Download quill 0.3.2 or build from source</h2>
+    <h2>Download quill 0.3.3 or build from source</h2>
     <div class="grid">
       <div>
         <h3>macOS 15+ · Apple Silicon</h3>
         <p>Install with <a href="https://github.com/matijazezelj/homebrew-tap">Homebrew</a></p>
         <pre><code>brew install --cask matijazezelj/tap/quill</code></pre>
-        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.3.2/quill-0.3.2-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.3.2">release notes</a> for verification and first launch.</p>
+        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.3.3/quill-0.3.3-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.3.3">release notes</a> for verification and first launch.</p>
         <p>Upgrading from 0.3.0 or earlier? Quit quill and replace the app manually. From 0.3.1, the release app checks for updates automatically. Click <strong>Update</strong> in the title bar to download, then <strong>Relaunch</strong> when you’re ready.</p>
         <p>The build script installs the app in <code>~/Applications</code>. You’ll need Rust installed.</p>
         <pre><code>git clone https://github.com/matijazezelj/quill.git
@@ -234,7 +235,7 @@ scripts/bundle.sh install</code></pre>
       </div>
       <div id="linux">
         <h3>Linux · WebKitGTK</h3>
-        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.3.2">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
+        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.3.3">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
         <p>Build from source with Rust, Bash, curl, Python 3 and the development packages for WebKitGTK 2.40+ (4.1 API), GTK 3 and GLib 2.70+.</p>
         <p>These commands install the libraries and build quill on Ubuntu 24.04.</p>
         <pre><code>sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev
@@ -259,7 +260,7 @@ scripts/install-linux.sh</code></pre>
     [['j'],'Scroll down'],[['k'],'Scroll up'],[['d'],'Half page down'],[['u'],'Half page up'],
     [['g','g'],'Top'],[['G'],'Bottom'],[['f'],'Hints: click a link'],[['F'],'Hints: open in background tab'],[['y','f'],'Hints: copy a link'],
     [['/'],'Find in page, highlighting every match'],[['n'],'Next match'],[['N'],'Previous match'],
-    [['SPC','1–9'],'Go to tab 1–9'],[['SPC','z'],'Back to the previous tab'],[['SPC','b'],'Blocking off / on for this site'],[['SPC','…'],'Popup with every leader key'],[['?'],'Popup with every key'],
+    [['SPC','1–9'],'Go to tab 1–9'],[['SPC','z'],'Back to the previous tab'],[['SPC','b'],'Blocking off / on for this site'],[['SPC','v'],'Show quill version'],[['SPC','…'],'Popup with every leader key'],[['?'],'Popup with every key'],
     [['⌘','T'],'New tab command line'],[['⌘','L'],'Command line with current URL'],[['⌘','W'],'Close tab']
   ];
   document.getElementById('keylist').innerHTML = keys.map(([k,d]) =>
@@ -271,7 +272,7 @@ scripts/install-linux.sh</code></pre>
   fill('features', [
     ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Keyword engines from config.json: gh tokio searches GitHub','Completes from open tabs and history, ranked by how often and recently you visited','Cmd-L / go prefill the current URL for editing']],
     ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM and same-origin iframes; F opens in a background tab, yf copies the link']],
-    ['Tabs', ['Minimal text tab strip, click or J/K to switch','SPC 1–9 jumps to a tab, SPC z back to the one you were on','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs','Tab URLs follow single-page apps (pushState, #fragments)']],
+    ['Tabs', ['Click a tab or use J/K to switch. Click × to close a tab without switching to it','SPC 1–9 jumps to a tab, SPC z back to the one you were on','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs','Tab URLs follow single-page apps (pushState, #fragments)']],
     ['Find in page', ['/ highlights every match as you type, with a 3/17 count','Enter keeps them; n and N step through, wrapping around','Lowercase ignores case, a capital makes it exact','The query is typed in quill\'s own command line, not the page']],
     ['Inspect a page', ['g h response headers (cookie names only, not values)','g r the redirect chain that led to the page','g d DNS, connect, TLS and response timings','g s the TLS certificate chain and whether all content is https','y p copies whatever popup you last opened']],
     ['Session', ['Tabs saved after every change, so a crash loses nothing','Restored on launch; background tabs load only when you visit them','Closing the last tab clears it, Cmd-Q keeps it']],

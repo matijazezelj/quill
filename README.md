@@ -2,7 +2,7 @@
 
 A minimal, keyboard-driven browser for macOS (Apple Silicon) and Linux, built on wry/tao (WKWebView on macOS, WebKitGTK on Linux).
 
-[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.3.2](https://github.com/matijazezelj/quill/releases/tag/v0.3.2)
+[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.3.3](https://github.com/matijazezelj/quill/releases/tag/v0.3.3)
 
 On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap](https://github.com/matijazezelj/homebrew-tap) with
 
@@ -10,7 +10,7 @@ On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap]
 
 The cask and Mac ZIP both install the same Developer ID signed app, notarised by Apple. See the [release notes](https://github.com/matijazezelj/quill/releases/latest) for first-launch instructions.
 
-**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.3.2-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
+**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.3.3-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
 
 ## Build and run
 
@@ -33,14 +33,14 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
 ## Linux
 
-Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.3.2, run the matching command in the download folder.
+Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.3.3, run the matching command in the download folder.
 
 | Format | Install or run |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./quill_0.3.2-1_amd64.deb` |
-| Fedora | `sudo dnf install ./quill-0.3.2-1.x86_64.rpm` |
-| Arch | `sudo pacman -U ./quill-0.3.2-1-x86_64.pkg.tar.zst` |
-| AppImage | `chmod +x quill-0.3.2-x86_64.AppImage && ./quill-0.3.2-x86_64.AppImage` |
+| Ubuntu / Debian | `sudo apt install ./quill_0.3.3-1_amd64.deb` |
+| Fedora | `sudo dnf install ./quill-0.3.3-1.x86_64.rpm` |
+| Arch | `sudo pacman -U ./quill-0.3.3-1-x86_64.pkg.tar.zst` |
+| AppImage | `chmod +x quill-0.3.3-x86_64.AppImage && ./quill-0.3.3-x86_64.AppImage` |
 
 All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+) and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
 
@@ -73,7 +73,7 @@ Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `
 
 Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml` runs `.github/workflows/release.yml`: it builds the macOS ZIP and Linux packages in read-only jobs. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
-    gh attestation verify quill-0.3.2-macos-arm64.zip -R matijazezelj/quill
+    gh attestation verify quill-0.3.3-macos-arm64.zip -R matijazezelj/quill
 
 Starting with 0.3.2, a separate macOS job checks the build digest, signs Sparkle and quill with Developer ID, submits the app to Apple for notarisation and staples the ticket. Sparkle signs the final ZIP. A signing or notarisation failure blocks publication.
 
@@ -102,7 +102,7 @@ A key quill acts on never reaches the page: not its keydown, and not its keypres
 | `H` / `L` | Back / forward |
 | `r` | Reload |
 | `yy` | Copy the current URL |
-| `yp` | Copy the text of the last popup you opened on the page (`gh`, `gs`, `gr`, `gd`, `?`); text over about 16 KB is cut, and the confirmation says so |
+| `yp` | Copy the text of the last popup you opened on the page (`gh`, `gs`, `gr`, `gd`, `SPC v`, `?`); text over about 16 KB is cut, and the confirmation says so |
 | `gh` | Popup with the page's response headers (cookie values hidden); Esc closes it |
 | `gr` | Popup with the server redirects that led to the page, first URL to last; Esc closes it |
 | `gd` | Popup with the page's load timings: time until the request, first byte, download, dom ready, load, protocol and size |
@@ -126,6 +126,7 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 | `SPC r` | Reload |
 | `SPC y` | Copy URL |
 | `SPC b` | Turn content blocking off / on for this site |
+| `SPC v` | Show the running quill version |
 | `SPC f` / `SPC F` | Hints: click / background tab |
 
 Command line: shows `open:` (current tab) or `tabOpen:` (new tab), and the engine a keyword search will use as you type (`open [gh]:`). Enter opens, Esc closes. What the input opens is described under [Search](#search).
@@ -183,6 +184,8 @@ Engines are set in `~/Library/Application Support/quill/config.json`, read once 
 `{}` is replaced by the percent-encoded query. A template must contain exactly one `{}` and start with `http://` or `https://`; keys must be one word. Invalid entries are dropped with a warning on stderr (an invalid `default` falls back to DuckDuckGo). A missing file means the defaults; a file that isn't valid JSON, or has the wrong shape (e.g. `"engines": []`), is reported on stderr and the defaults are used for everything.
 
 ## Session
+
+Click a tab’s title to switch to it or its **×** to close it. Closing a background tab keeps the current tab active. Press `X` to reopen the last closed tab.
 
 Open tabs (URL and title) and the active tab are saved to `session.json` after every change, so a crash loses nothing, and restored on launch. The URL follows the page, also when a single-page app changes it without loading (`history.pushState`, `#fragment`); the tab strip and `list_tabs` show the same. A saved URL that is no longer allowed or can't be parsed is dropped. Only the active tab loads at startup; the others load when you first switch to them. Closing the last tab clears the session; Cmd-Q keeps it. `quill <url>` restores the session and opens the URL in a new tab. Per-tab back/forward history is not restored.
 
