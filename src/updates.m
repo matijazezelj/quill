@@ -3,6 +3,7 @@
 
 @interface QuillUpdates : NSObject <SPUUserDriver>
 @property(nonatomic, strong) SPUUpdater *updater;
+@property(nonatomic, weak) NSWindow *window;
 @property(nonatomic, strong) NSTitlebarAccessoryViewController *accessory;
 @property(nonatomic, strong) NSButton *button;
 @property(nonatomic, copy) void (^action)(void);
@@ -13,14 +14,13 @@
 + (void)startWithWindow:(NSWindow *)window {
     static QuillUpdates *driver;
     driver = [QuillUpdates new];
+    driver.window = window;
     driver.button = [NSButton buttonWithTitle:@"" target:driver action:@selector(activate:)];
     driver.button.controlSize = NSControlSizeSmall;
     driver.button.bezelStyle = NSBezelStyleAccessoryBarAction;
     driver.accessory = [NSTitlebarAccessoryViewController new];
     driver.accessory.layoutAttribute = NSLayoutAttributeRight;
     driver.accessory.view = driver.button;
-    driver.accessory.hidden = YES;
-    [window addTitlebarAccessoryViewController:driver.accessory];
 
     NSBundle *bundle = NSBundle.mainBundle;
     driver.updater = [[SPUUpdater alloc] initWithHostBundle:bundle applicationBundle:bundle
@@ -44,8 +44,10 @@
     self.action = action;
     self.button.title = title;
     self.button.enabled = action != nil;
+    if (![self.window.titlebarAccessoryViewControllers containsObject:self.accessory]) {
+        [self.window addTitlebarAccessoryViewController:self.accessory];
+    }
     [self.button sizeToFit];
-    self.accessory.hidden = NO;
 }
 
 - (void)activate:(id)sender {
@@ -100,7 +102,10 @@
 
 - (void)dismissUpdateInstallation {
     self.action = nil;
-    self.accessory.hidden = YES;
+    NSUInteger index = [self.window.titlebarAccessoryViewControllers indexOfObjectIdenticalTo:self.accessory];
+    if (index != NSNotFound) {
+        [self.window removeTitlebarAccessoryViewControllerAtIndex:index];
+    }
 }
 
 - (void)showUpdatePermissionRequest:(SPUUpdatePermissionRequest *)request
