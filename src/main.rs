@@ -55,7 +55,7 @@ const MAX_FIND_LEN: usize = 1024;
 const INJECT_JS: &str = concat!(
     "const quillVersion = '",
     env!("CARGO_PKG_VERSION"),
-    "';\n",
+    "'.replace('+', '.');\n",
     include_str!("../assets/inject.js")
 );
 const CMDLINE_HTML: &str = include_str!("../assets/cmdline.html");

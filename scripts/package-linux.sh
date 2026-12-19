@@ -2,7 +2,7 @@
 # Run on x86-64 Ubuntu 24.04. Each format uses the host's GTK and WebKitGTK.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+version=$(scripts/version.sh)
 out=$PWD/target/linux
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

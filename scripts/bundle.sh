@@ -8,7 +8,7 @@ cd "${0:A:h}/.."
 
 ID=dev.quill.browser
 APP=target/release/quill.app
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+VERSION=$(scripts/version.sh)
 
 if [[ ${1:-} == release ]]; then
   scripts/fetch-sparkle.sh

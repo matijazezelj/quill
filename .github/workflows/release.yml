@@ -1,4 +1,4 @@
-# Pushing a tag vX.Y.Z builds macOS and Linux packages, attests their build
+# Pushing a tag vX.Y.Z or vX.Y.Z.N builds macOS and Linux packages, attests their build
 # provenance and publishes it as a release. Verify a download with:
 #   gh attestation verify quill-X.Y.Z-macos-arm64.zip -R matijazezelj/quill
 #
@@ -30,8 +30,8 @@ jobs:
 
       - name: Check release version
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=$(scripts/version.sh)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             test "$GITHUB_REF_NAME" = "v$version"
           fi
@@ -311,7 +311,7 @@ jobs:
           if previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null); then
             changes="## Changes since ${previous#v}
 
-          $(git log --no-merges --format='- %s' "$previous..HEAD" | grep -Ev '^- [0-9]+\.[0-9]+\.[0-9]+$' || true)
+          $(git log --no-merges --format='- %s' "$previous..HEAD" | grep -Ev '^- [0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' || true)
           "
           fi
           cat > notes.md <<NOTES
