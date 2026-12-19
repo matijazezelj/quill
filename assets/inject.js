@@ -60,6 +60,7 @@
     " r": ["reload", { cmd: "reload" }],
     " y": ["copy URL", { cmd: "yank_url" }],
     " b": ["toggle blocking for site", { cmd: "toggle_blocking" }],
+    " v": ["show version", () => showPopup(`quill ${quillVersion}`, [])],
     " z": ["last active tab", { cmd: "last_tab" }],
     " f": ["hint: click", hint("click")],
     " F": ["hint: background tab", hint("background")],
@@ -509,7 +510,7 @@
   };
 
   const copyPopup = () => {
-    if (!copyable) return showPopup("nothing to copy: open a popup first (gh, gs, gr, gd, ?)", [], { prefix: true });
+    if (!copyable) return showPopup("nothing to copy: open a popup first (gh, gs, gr, gd, SPC v, ?)", [], { prefix: true });
     const { msg, kept, cut } = copyMessage(copyable);
     send(msg);
     showPopup(cut ? `copied to clipboard (cut to ${kept} characters)` : "copied to clipboard", [], { prefix: true });

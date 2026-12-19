@@ -52,7 +52,12 @@ const MAX_IPC_LEN: usize = 16 * 1024;
 const MAX_URL_LEN: usize = 8 * 1024;
 const MAX_FIND_LEN: usize = 1024;
 
-const INJECT_JS: &str = include_str!("../assets/inject.js");
+const INJECT_JS: &str = concat!(
+    "const quillVersion = '",
+    env!("CARGO_PKG_VERSION"),
+    "';\n",
+    include_str!("../assets/inject.js")
+);
 const CMDLINE_HTML: &str = include_str!("../assets/cmdline.html");
 const TABSTRIP_HTML: &str = include_str!("../assets/tabstrip.html");
 
@@ -173,6 +178,7 @@ enum CmdTarget {
 enum StripMsg {
     Ready,
     Focus { index: usize },
+    Close { tab: u64 },
 }
 
 /// Exits with a message on stderr; a panic launched from Finder leaves no trace.
@@ -1226,7 +1232,7 @@ impl Browser {
             .tabs
             .iter()
             .enumerate()
-            .map(|(i, t)| serde_json::json!({ "title": label(t), "active": i == self.active }))
+            .map(|(i, t)| serde_json::json!({ "id": t.id, "title": label(t), "active": i == self.active }))
             .collect();
         let status = [
             if unblocked { "unblocked" } else { "" },
@@ -1551,6 +1557,11 @@ impl Browser {
             UserEvent::Strip(msg) => match serde_json::from_str::<StripMsg>(&msg) {
                 Ok(StripMsg::Ready) => self.refresh_chrome(),
                 Ok(StripMsg::Focus { index }) if index < self.tabs.len() => self.activate(index),
+                Ok(StripMsg::Close { tab }) => {
+                    if let Some(index) = self.index_of(tab) {
+                        return self.close_tab(index);
+                    }
+                }
                 _ => {}
             },
             UserEvent::Title { tab, title } => {

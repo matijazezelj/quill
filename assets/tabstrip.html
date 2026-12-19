@@ -6,11 +6,20 @@
   html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; cursor: default; user-select: none; }
   #tabs { display: flex; height: 100%; }
   .tab {
-    flex: 1 1 0; min-width: 0; padding: 0 8px; line-height: 24px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: flex; flex: 1 1 0; min-width: 0; overflow: hidden;
     color: #9a9a9a; font: 12px -apple-system, sans-serif; border-right: 1px solid #333;
   }
   .tab.active { background: #3a3a3a; color: #ffffff; }
+  .title {
+    flex: 1; padding-left: 8px; line-height: 24px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .close {
+    flex: none; width: 20px; margin: 2px; padding: 0; border: 0; border-radius: 4px;
+    background: transparent; color: inherit; font: 16px/20px sans-serif; cursor: pointer;
+  }
+  .close:hover { background: #ffffff24; color: white; }
+  .close:active { background: #ffffff40; }
   #status { flex: none; padding: 0 10px; line-height: 24px; color: #7fb4ff; font: 12px -apple-system, sans-serif; white-space: nowrap; }
   #status:empty { display: none; }
 </style>
@@ -26,8 +35,17 @@
     tabs.replaceChildren(...list.map((t, i) => {
       const el = document.createElement("div");
       el.className = t.active ? "tab active" : "tab";
-      el.textContent = `${i + 1}: ${t.title}`;
-      el.addEventListener("mousedown", () => send({ cmd: "focus", index: i }));
+      const title = document.createElement("span");
+      title.className = "title";
+      title.textContent = `${i + 1}: ${t.title}`;
+      title.addEventListener("mousedown", () => send({ cmd: "focus", index: i }));
+      const close = document.createElement("button");
+      close.className = "close";
+      close.textContent = "×";
+      close.setAttribute("aria-label", `Close tab ${i + 1}: ${t.title}`);
+      close.addEventListener("mousedown", e => e.preventDefault());
+      close.addEventListener("click", () => send({ cmd: "close", tab: t.id }));
+      el.append(title, close);
       return el;
     }));
   };
