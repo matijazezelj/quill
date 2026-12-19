@@ -5,11 +5,12 @@
 <style>
   html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; }
   body { display: flex; flex-direction: column; justify-content: flex-end; font: 14px ui-monospace, Menlo, monospace; }
-  #list { border-bottom: 1px solid #333; }
-  .row { display: flex; gap: 12px; height: 24px; align-items: center; padding: 0 10px; color: #bdbdbd; cursor: default; }
+  #list { border-bottom: 1px solid #333; flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+  .row { display: flex; gap: 12px; height: 24px; flex: none; align-items: center; padding: 0 10px; color: #bdbdbd; cursor: default; }
   .row.sel { background: #2f4f7a; color: #fff; }
   .row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .kind { flex: none; width: 4ch; color: #d7b45a; }
+  .kind { flex: none; width: 5ch; color: #d7b45a; }
+  .pick .url { flex: 0 1 auto; margin-left: auto; }
   .title { flex: 1 1 45%; min-width: 0; }
   .url { flex: 1 1 55%; min-width: 0; color: #7fb4ff; }
   .row.sel .url { color: #cfe2ff; }
@@ -32,9 +33,12 @@
   const count = document.getElementById("count");
   const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
   let prompt = "", keys = [];
-  // Completions as {tab?, title, url}; sel is the highlighted row, -1 for none,
-  // and typed is the text to put back when the selection goes back to none.
+  // Completions as {kind, title, url, tab?, pick?}; sel is the highlighted row, -1
+  // for none, and typed is the text to put back when the selection goes back to none.
   let items = [], sel = -1, typed = "";
+  // Choosing from a list (tabs, commands, bookmarks): the line only filters it,
+  // and a row is always selected.
+  let picking = false;
   // Searching the page (/): no completions, the query goes to the page as typed.
   const FIND_DELAY_MS = 80;
   let finding = false, findTimer = null;
@@ -55,37 +59,44 @@
     list.replaceChildren(...items.map((item, i) => {
       const row = document.createElement("div");
       row.className = i === sel ? "row sel" : "row";
-      row.append(cell("kind", item.tab != null ? "tab" : ""), cell("title", item.title || item.url), cell("url", item.url));
+      row.append(cell("kind", item.kind), cell("title", item.title || item.url), cell("url", item.url));
       row.addEventListener("mousedown", (e) => { e.preventDefault(); choose(i); });
       return row;
     }));
+    list.children[sel]?.scrollIntoView({ block: "nearest" });
   };
   const select = (i) => {
     sel = i;
-    q.value = sel < 0 ? typed : items[sel].url;
-    q.setSelectionRange(q.value.length, q.value.length);
-    showEngine();
+    if (!picking) {
+      q.value = sel < 0 ? typed : items[sel].url;
+      q.setSelectionRange(q.value.length, q.value.length);
+      showEngine();
+    }
     render();
   };
   const move = (step) => {
     if (!items.length) return;
+    if (picking) return select((sel + step + items.length) % items.length);
     // -1 (what was typed) sits between the last row and the first.
     const n = items.length + 1;
     select(((sel + 1 + step + n) % n) - 1);
   };
   const choose = (i) => {
     const item = items[i];
-    if (item.tab != null) send({ cmd: "switch_tab", tab: item.tab });
+    if (item.pick != null) send({ cmd: "pick", index: item.pick });
+    else if (item.tab != null) send({ cmd: "switch_tab", tab: item.tab });
     else send({ cmd: "submit", text: item.url });
   };
   // Replies can trail the typing; one for an older query is stale.
   window.showCompletions = (list, query) => {
     if (query !== typed) return;
     items = list;
-    sel = -1;
+    sel = picking && items.length ? 0 : -1;
     render();
   };
   window.openCmd = (p, text, k) => {
+    picking = false;
+    list.className = "";
     finding = false;
     clearTimeout(findTimer);
     count.textContent = "";
@@ -99,6 +110,12 @@
     showEngine();
     q.focus();
     q.setSelectionRange(text.length, text.length);
+  };
+  window.openPick = (p, rows) => {
+    openCmd(p, "", []);
+    picking = true;
+    list.className = "pick";
+    showCompletions(rows, "");
   };
   window.openFind = () => {
     openCmd("", "", []);
@@ -116,8 +133,10 @@
       return;
     }
     typed = q.value;
-    sel = -1;
-    render();
+    if (!picking) {
+      sel = -1;
+      render();
+    }
     showEngine();
     send({ cmd: "complete", text: q.value });
   });
@@ -130,7 +149,11 @@
     } else if (e.key === "Enter") {
       clearTimeout(findTimer);
       if (sel >= 0) choose(sel);
-      else send({ cmd: "submit", text: q.value });
+      else if (!picking) send({ cmd: "submit", text: q.value });
+    } else if (picking && e.ctrlKey && e.key === "d") {
+      // Rust deletes the row only in a list that has deleting (bookmarks).
+      e.preventDefault();
+      if (sel >= 0) send({ cmd: "delete", index: items[sel].pick, text: q.value });
     } else if (e.key === "Escape") {
       clearTimeout(findTimer);
       send({ cmd: "cancel" });

@@ -539,6 +539,13 @@ pub fn guard_navigation(
     }
 }
 
+/// Lets a trackpad pinch, or a two-finger double tap, magnify part of the page
+/// as in Safari. WebKit has it off unless asked.
+pub fn allow_pinch_zoom(web_view: &WKWebView) {
+    // SAFETY: a live web view, used on the main thread that just built it.
+    unsafe { web_view.setAllowsMagnification(true) };
+}
+
 /// Runs `js` in the main frame's quill world, where only inject.js can see it.
 pub fn run_in_quill_world(web_view: &WKWebView, js: &str) {
     let mtm = MainThreadMarker::new().expect("script off the main thread");

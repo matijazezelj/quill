@@ -1,7 +1,10 @@
 mod blocking;
+mod bookmarks;
 mod config;
 mod control;
 mod downloads;
+mod external;
+mod fuzzy;
 mod history;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -9,6 +12,7 @@ mod linux;
 mod macos;
 mod session;
 mod web;
+mod zoom;
 
 #[cfg(target_os = "linux")]
 use linux as platform;
@@ -46,6 +50,9 @@ const STRIP_HEIGHT: f64 = 24.0;
 const CMDLINE_HEIGHT: f64 = 30.0;
 const COMPLETION_ROWS: usize = 8;
 const COMPLETION_ROW_HEIGHT: f64 = 24.0;
+/// Rows a list (`SPC SPC`, `SPC a`, …) shows at once, and how many it holds to scroll through.
+const PICK_ROWS: usize = 12;
+const MAX_PICKS: usize = 100;
 const MAX_CLOSED: usize = 10;
 // inject.js trims what `yp` copies to fit: MAX_MESSAGE_BYTES there.
 const MAX_IPC_LEN: usize = 16 * 1024;
@@ -56,8 +63,13 @@ const INJECT_JS: &str = concat!(
     "const quillVersion = '",
     env!("CARGO_PKG_VERSION"),
     "'.replace('+', '.');\n",
+    "const quillActions = ",
+    include_str!("../assets/actions.json"),
+    ";\n",
     include_str!("../assets/inject.js")
 );
+/// Every action with a name, and its keys: inject.js binds them and the palette lists them.
+const ACTIONS_JSON: &str = include_str!("../assets/actions.json");
 const CMDLINE_HTML: &str = include_str!("../assets/cmdline.html");
 const TABSTRIP_HTML: &str = include_str!("../assets/tabstrip.html");
 
@@ -132,6 +144,45 @@ enum PageCmd {
     OpenBackground { url: String },
     OpenFind,
     FindCount(FindCount),
+    OpenPalette,
+    OpenTabs,
+    Bookmark,
+    Unbookmark,
+    OpenBookmarks,
+    OpenElsewhere,
+    Zoom { step: ZoomStep },
+}
+
+#[derive(Debug, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum ZoomStep {
+    In,
+    Out,
+    Reset,
+}
+
+#[derive(Debug, Deserialize)]
+struct Action {
+    id: String,
+    desc: String,
+    keys: Vec<String>,
+}
+
+/// A row of the list the command line is showing, and what choosing it does.
+struct Pick {
+    kind: String,
+    title: String,
+    detail: String,
+    action: PickAction,
+}
+
+enum PickAction {
+    /// An action of inject.js, by its id in actions.json.
+    Run(String),
+    Tab(u64),
+    /// Loads a bookmark, which Ctrl-D in the list deletes instead.
+    Bookmark(String),
+    OpenIn(external::App, String),
 }
 
 /// Where a search stands; `done` once the command line is closed (Enter, `n`, `N`).
@@ -159,6 +210,8 @@ enum CmdLineMsg {
     Complete { text: String },
     Find { text: String },
     SwitchTab { tab: u64 },
+    Pick { index: usize },
+    Delete { index: usize, text: String },
     Cancel,
 }
 
@@ -169,6 +222,12 @@ enum CmdTarget {
     },
     /// Searching the page of this tab.
     Find {
+        tab: u64,
+    },
+    /// Choosing from `Browser::picks`.
+    Pick,
+    /// Naming the bookmark of this tab's page.
+    Bookmark {
         tab: u64,
     },
 }
@@ -340,7 +399,18 @@ fn build_menu() -> Menu {
         ],
     )
     .unwrap();
-    let view = Submenu::with_items("View", true, &[&PredefinedMenuItem::fullscreen(None)]).unwrap();
+    let view = Submenu::with_items(
+        "View",
+        true,
+        &[
+            &item("zoom_in", "Zoom In", "CmdOrCtrl+="),
+            &item("zoom_out", "Zoom Out", "CmdOrCtrl+-"),
+            &item("zoom_reset", "Actual Size", "CmdOrCtrl+0"),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::fullscreen(None),
+        ],
+    )
+    .unwrap();
     let window =
         Submenu::with_items("Window", true, &[&PredefinedMenuItem::minimize(None)]).unwrap();
     Menu::with_items(&[&app, &file, &edit, &view, &window]).unwrap()
@@ -382,6 +452,24 @@ fn find_label(current: usize, total: usize, capped: bool) -> String {
         0 => "no matches".into(),
         _ if capped => format!("{current}/{total}+"),
         _ => format!("{current}/{total}"),
+    }
+}
+
+/// A key sequence as the popups write it: `SPC a`, `gg`.
+fn key_name(keys: &str) -> String {
+    match keys.strip_prefix(' ') {
+        Some(" ") => "SPC SPC".into(),
+        Some(rest) => format!("SPC {rest}"),
+        None => keys.into(),
+    }
+}
+
+/// A bookmark's row title: its quickmark name, when it has one, before the page's.
+fn bookmark_label(bookmark: &bookmarks::Bookmark) -> String {
+    match &bookmark.name {
+        Some(name) if bookmark.title.is_empty() => name.clone(),
+        Some(name) => format!("{name} · {}", bookmark.title),
+        None => bookmark.title.clone(),
     }
 }
 
@@ -690,6 +778,11 @@ struct Browser {
     reload_after_rules: Option<u64>,
     blocking_status: String,
     search: config::Search,
+    bookmarks: bookmarks::Bookmarks,
+    zoom: zoom::Zoom,
+    actions: Vec<Action>,
+    /// What the list in the command line chooses from (`CmdTarget::Pick`).
+    picks: Vec<Pick>,
 }
 
 impl Browser {
@@ -784,6 +877,10 @@ impl Browser {
             reload_after_rules: None,
             blocking_status: String::new(),
             search,
+            bookmarks: bookmarks::Bookmarks::load(data_dir().join("bookmarks.json")),
+            zoom: zoom::Zoom::load(data_dir().join("zoom.json")),
+            actions: serde_json::from_str(ACTIONS_JSON).expect("assets/actions.json"),
+            picks: Vec::new(),
         }
     }
 
@@ -846,6 +943,8 @@ impl Browser {
                 });
             });
         let webview = build_in(builder, host).expect("cannot create webview");
+        #[cfg(target_os = "macos")]
+        platform::allow_pinch_zoom(&webview.webview());
         #[cfg(target_os = "linux")]
         let content = platform::tab_content(&webview.webview(), INJECT_JS, on_page_msg);
         let headers = platform::HeadersSlot::default();
@@ -1099,6 +1198,253 @@ impl Browser {
         self.show_cmdline(CmdTarget::Open { new_tab }, &js);
     }
 
+    /// Shows `picks` as a list in the command line, to filter by typing and choose from.
+    fn open_pick(&mut self, prompt: &str, picks: Vec<Pick>) {
+        self.picks = picks;
+        self.show_cmdline(CmdTarget::Pick, "");
+        let rows = self.pick_rows("");
+        let js = format!(
+            "openPick({}, {rows})",
+            serde_json::to_string(prompt).unwrap()
+        );
+        let _ = self.cmdline.evaluate_script(&js);
+    }
+
+    /// The picks matching `text`, best first, as rows for the command line, which
+    /// is resized to fit them.
+    fn pick_rows(&mut self, text: &str) -> serde_json::Value {
+        let mut matches: Vec<(i64, usize)> = Vec::new();
+        if text.len() <= MAX_FIND_LEN {
+            for (i, pick) in self.picks.iter().enumerate() {
+                let row = format!("{} {}", pick.title, pick.detail);
+                if let Some(score) = fuzzy::score(text, &row) {
+                    matches.push((score, i));
+                }
+            }
+        }
+        // Stable, so equal scores (and an empty query) keep the list's own order.
+        matches.sort_by_key(|&(score, _)| std::cmp::Reverse(score));
+        matches.truncate(MAX_PICKS);
+        self.cmdline_rows = matches.len().min(PICK_ROWS);
+        let _ = self
+            .cmdline
+            .set_bounds(cmdline_bounds(&self.window, self.cmdline_rows));
+        matches
+            .iter()
+            .map(|&(_, i)| {
+                let pick = &self.picks[i];
+                serde_json::json!({ "pick": i, "kind": pick.kind, "title": pick.title, "url": pick.detail })
+            })
+            .collect()
+    }
+
+    fn open_palette(&mut self) {
+        let picks = self
+            .actions
+            .iter()
+            .filter(|a| a.id != "palette")
+            .map(|a| Pick {
+                kind: String::new(),
+                title: a.desc.clone(),
+                detail: a
+                    .keys
+                    .iter()
+                    .map(|k| key_name(k))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                action: PickAction::Run(a.id.clone()),
+            })
+            .collect();
+        self.open_pick("run", picks);
+    }
+
+    fn open_tabs(&mut self) {
+        let picks = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| Pick {
+                kind: (i + 1).to_string(),
+                title: tab.title.clone(),
+                detail: tab.url.clone(),
+                action: PickAction::Tab(tab.id),
+            })
+            .collect();
+        self.open_pick("tab", picks);
+    }
+
+    fn open_bookmarks(&mut self) {
+        if self.bookmarks.all().is_empty() {
+            return self.note("no bookmarks yet: SPC m adds this page");
+        }
+        let picks = self
+            .bookmarks
+            .all()
+            .iter()
+            .map(|b| Pick {
+                kind: String::new(),
+                title: bookmark_label(b),
+                detail: b.url.clone(),
+                action: PickAction::Bookmark(b.url.clone()),
+            })
+            .collect();
+        self.open_pick("bookmark (Ctrl-D deletes)", picks);
+    }
+
+    /// The page a tab shows, when it's one to bookmark or hand to another browser.
+    /// WebKit's own URL, which follows a single-page app's pushState as `yy` does;
+    /// never one from the page's messages.
+    fn page_of(&self, index: usize) -> Option<String> {
+        let tab = &self.tabs[index];
+        let url = tab.webview.url().unwrap_or_else(|_| tab.url.clone());
+        (url != START_URL && is_allowed_url(&url)).then_some(url)
+    }
+
+    fn open_elsewhere(&mut self) {
+        let Some(url) = self.page_of(self.active) else {
+            return self.note("no page to open elsewhere");
+        };
+        let apps = external::browsers();
+        if apps.is_empty() {
+            return self.note("no other browser found");
+        }
+        let picks = apps
+            .into_iter()
+            .map(|app| Pick {
+                kind: String::new(),
+                title: app.name.clone(),
+                detail: String::new(),
+                action: PickAction::OpenIn(app, url.clone()),
+            })
+            .collect();
+        self.open_pick("open in", picks);
+    }
+
+    fn pick(&mut self, index: usize) {
+        let picks = std::mem::take(&mut self.picks);
+        self.close_cmdline();
+        let Some(pick) = picks.into_iter().nth(index) else {
+            return;
+        };
+        match pick.action {
+            PickAction::Run(id) => {
+                let js = format!("window.quillRun?.({})", serde_json::to_string(&id).unwrap());
+                platform::run_in_quill_world(&self.tabs[self.active].webview.webview(), &js);
+            }
+            PickAction::Tab(tab) => {
+                if let Some(index) = self.index_of(tab) {
+                    self.activate(index);
+                }
+            }
+            PickAction::Bookmark(url) => {
+                if is_allowed_url(&url) {
+                    let _ = self.tabs[self.active].webview.load_url(&url);
+                } else {
+                    eprintln!("{APP_NAME}: refused URL {url}");
+                }
+            }
+            PickAction::OpenIn(app, url) => {
+                if let Err(e) = external::open(&app, &url) {
+                    eprintln!("{APP_NAME}: {e}");
+                    self.note(&format!("cannot open in {}", app.name));
+                }
+            }
+        }
+    }
+
+    /// Deletes the bookmark at a row of the bookmark list, which stays open
+    /// (filtered by `text`, as it was) while it has rows left.
+    fn delete_pick(&mut self, index: usize, text: &str) {
+        let Some(PickAction::Bookmark(url)) = self.picks.get(index).map(|p| &p.action) else {
+            return;
+        };
+        self.bookmarks.remove(url);
+        self.picks.remove(index);
+        if self.picks.is_empty() {
+            self.close_cmdline();
+            return self.note("bookmark removed");
+        }
+        let rows = self.pick_rows(text);
+        let js = format!(
+            "showCompletions({rows}, {})",
+            serde_json::to_string(text).unwrap()
+        );
+        let _ = self.cmdline.evaluate_script(&js);
+    }
+
+    /// Asks for the quickmark name of the active page's bookmark; Enter saves it.
+    fn open_bookmark(&mut self) {
+        let Some(url) = self.page_of(self.active) else {
+            return self.note("no page to bookmark");
+        };
+        let name = self
+            .bookmarks
+            .get(&url)
+            .and_then(|b| b.name.clone())
+            .unwrap_or_default();
+        let js = format!(
+            "openCmd(\"bookmark as (name, or none)\", {}, [])",
+            serde_json::to_string(&name).unwrap()
+        );
+        let tab = self.tabs[self.active].id;
+        self.show_cmdline(CmdTarget::Bookmark { tab }, &js);
+    }
+
+    fn save_bookmark(&mut self, tab: u64, name: &str) {
+        let Some(index) = self.index_of(tab) else {
+            return;
+        };
+        let Some(url) = self.page_of(index) else {
+            return;
+        };
+        let name = name.trim();
+        let title = self.tabs[index].title.clone();
+        match self.bookmarks.set(&url, &title, Some(name)) {
+            Ok(()) if name.is_empty() => self.note("bookmarked"),
+            Ok(()) => self.note(&format!("bookmarked as {name}")),
+            Err(e) => self.note(&format!("not bookmarked: {e}")),
+        }
+    }
+
+    fn unbookmark(&mut self) {
+        let removed = self
+            .page_of(self.active)
+            .is_some_and(|url| self.bookmarks.remove(&url));
+        self.note(if removed {
+            "bookmark removed"
+        } else {
+            "this page isn't bookmarked"
+        });
+    }
+
+    /// Zooms the active page's site, in every tab showing it.
+    fn step_zoom(&mut self, step: ZoomStep) {
+        let Some(site) = blocking::site_of(&self.tabs[self.active].committed_url) else {
+            return self.note("no site to zoom");
+        };
+        let step = match step {
+            ZoomStep::In => zoom::Step::In,
+            ZoomStep::Out => zoom::Step::Out,
+            ZoomStep::Reset => zoom::Step::Reset,
+        };
+        let level = self.zoom.step(&site, step);
+        for tab in &self.tabs {
+            if blocking::site_of(&tab.committed_url).as_deref() == Some(&site) {
+                let _ = tab.webview.zoom(level);
+            }
+        }
+        self.note(&format!("zoom {}", zoom::percent(level)));
+    }
+
+    /// Says what a key did, in a popup on the active page.
+    fn note(&self, text: &str) {
+        let js = format!(
+            "window.quillNote?.({})",
+            serde_json::to_string(text).unwrap()
+        );
+        platform::run_in_quill_world(&self.tabs[self.active].webview.webview(), &js);
+    }
+
     fn open_find(&mut self) {
         let tab = self.tabs[self.active].id;
         self.show_cmdline(CmdTarget::Find { tab }, "openFind()");
@@ -1119,7 +1465,9 @@ impl Browser {
         let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window, 0));
         let _ = self.cmdline.set_visible(true);
         let _ = self.cmdline.focus();
-        let _ = self.cmdline.evaluate_script(js);
+        if !js.is_empty() {
+            let _ = self.cmdline.evaluate_script(js);
+        }
     }
 
     /// Searches the active tab's page; `done` keeps the matches and shows the
@@ -1165,9 +1513,14 @@ impl Browser {
         if !words.is_empty() && text.len() <= MAX_URL_LEN {
             for (i, tab) in self.tabs.iter().enumerate() {
                 if i != self.active && matches_words(&words, &tab.title, &tab.url) {
-                    items.push(
-                        serde_json::json!({ "tab": tab.id, "title": tab.title, "url": tab.url }),
-                    );
+                    items.push(serde_json::json!({ "kind": "tab", "tab": tab.id, "title": tab.title, "url": tab.url }));
+                }
+            }
+            for b in self.bookmarks.all() {
+                if matches_words(&words, &bookmark_label(b), &b.url)
+                    && !self.tabs.iter().any(|t| t.url == b.url)
+                {
+                    items.push(serde_json::json!({ "kind": "mark", "title": bookmark_label(b), "url": b.url }));
                 }
             }
             items.truncate(COMPLETION_ROWS);
@@ -1178,8 +1531,12 @@ impl Browser {
                         if items.len() == COMPLETION_ROWS {
                             break;
                         }
-                        if !self.tabs.iter().any(|t| t.url == e.url) {
-                            items.push(serde_json::json!({ "title": e.title, "url": e.url }));
+                        if !self.tabs.iter().any(|t| t.url == e.url)
+                            && self.bookmarks.get(&e.url).is_none()
+                        {
+                            items.push(
+                                serde_json::json!({ "kind": "", "title": e.title, "url": e.url }),
+                            );
                         }
                     }
                 }
@@ -1199,6 +1556,7 @@ impl Browser {
     }
 
     fn close_cmdline(&mut self) {
+        self.picks.clear();
         self.cmdline_target = None;
         self.cmdline_rows = 0;
         let _ = self.cmdline.set_visible(false);
@@ -1415,6 +1773,9 @@ impl Browser {
                 "new_tab" => self.open_cmdline(true, false),
                 "open_location" => self.open_cmdline(false, true),
                 "close_tab" => return self.close_tab(self.active),
+                "zoom_in" => self.step_zoom(ZoomStep::In),
+                "zoom_out" => self.step_zoom(ZoomStep::Out),
+                "zoom_reset" => self.step_zoom(ZoomStep::Reset),
                 "quit" => return false,
                 _ => {}
             },
@@ -1484,6 +1845,13 @@ impl Browser {
                         self.open_cmdline(new_tab, prefill)
                     }
                     Ok(PageCmd::OpenFind) => self.open_find(),
+                    Ok(PageCmd::OpenPalette) => self.open_palette(),
+                    Ok(PageCmd::OpenTabs) => self.open_tabs(),
+                    Ok(PageCmd::Bookmark) => self.open_bookmark(),
+                    Ok(PageCmd::Unbookmark) => self.unbookmark(),
+                    Ok(PageCmd::OpenBookmarks) => self.open_bookmarks(),
+                    Ok(PageCmd::OpenElsewhere) => self.open_elsewhere(),
+                    Ok(PageCmd::Zoom { step }) => self.step_zoom(step),
                     Ok(PageCmd::FindCount(count)) => {
                         let label = find_label(count.current, count.total, count.capped);
                         let label = serde_json::to_string(&label).unwrap();
@@ -1522,19 +1890,49 @@ impl Browser {
                 Ok(CmdLineMsg::Submit { text }) => {
                     let target = self.cmdline_target;
                     self.close_cmdline();
-                    if let Some(CmdTarget::Find { .. }) = target {
-                        self.find(&text, true);
-                    } else if let Some(url) = resolve_input(&text, &self.search) {
-                        if target == Some(CmdTarget::Open { new_tab: true }) {
-                            self.open_tab(&url);
-                        } else {
-                            let _ = self.tabs[self.active].webview.load_url(&url);
+                    match target {
+                        Some(CmdTarget::Find { .. }) => self.find(&text, true),
+                        Some(CmdTarget::Bookmark { tab }) => self.save_bookmark(tab, &text),
+                        Some(CmdTarget::Open { new_tab }) => {
+                            // A quickmark's name opens its page, ahead of the search rules.
+                            let quickmark = self
+                                .bookmarks
+                                .by_name(text.trim())
+                                .map(|b| b.url.clone())
+                                .filter(|url| is_allowed_url(url));
+                            if let Some(url) =
+                                quickmark.or_else(|| resolve_input(&text, &self.search))
+                            {
+                                if new_tab {
+                                    self.open_tab(&url);
+                                } else {
+                                    let _ = self.tabs[self.active].webview.load_url(&url);
+                                }
+                            }
                         }
+                        Some(CmdTarget::Pick) | None => {}
                     }
                 }
-                Ok(CmdLineMsg::Complete { text }) => {
-                    if let Some(CmdTarget::Open { .. }) = self.cmdline_target {
-                        self.complete(&text);
+                Ok(CmdLineMsg::Complete { text }) => match self.cmdline_target {
+                    Some(CmdTarget::Open { .. }) => self.complete(&text),
+                    Some(CmdTarget::Pick) => {
+                        let rows = self.pick_rows(&text);
+                        let js = format!(
+                            "showCompletions({rows}, {})",
+                            serde_json::to_string(&text).unwrap()
+                        );
+                        let _ = self.cmdline.evaluate_script(&js);
+                    }
+                    _ => {}
+                },
+                Ok(CmdLineMsg::Delete { index, text }) => {
+                    if self.cmdline_target == Some(CmdTarget::Pick) {
+                        self.delete_pick(index, &text);
+                    }
+                }
+                Ok(CmdLineMsg::Pick { index }) => {
+                    if self.cmdline_target == Some(CmdTarget::Pick) {
+                        self.pick(index);
                     }
                 }
                 Ok(CmdLineMsg::Find { text }) => {
@@ -1581,6 +1979,9 @@ impl Browser {
             }
             UserEvent::Committed { tab, url } => {
                 if let Some(i) = self.index_of(tab) {
+                    // WebKit keeps a view's zoom across pages; each site has its own.
+                    let level = blocking::site_of(&url).map_or(1.0, |s| self.zoom.level(&s));
+                    let _ = self.tabs[i].webview.zoom(level);
                     self.tabs[i].committed_url = url.clone();
                     self.tabs[i].visit = None;
                     if url != START_URL {
@@ -1823,11 +2224,58 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        FindCount, MAX_REDIRECT_URL, PageCmd, certificate_view, cookie_names, find_label,
-        headers_view, matches_words, navigation_verdict, redirects_view, resolve_input,
+        ACTIONS_JSON, Action, FindCount, MAX_REDIRECT_URL, PageCmd, certificate_view, cookie_names,
+        find_label, headers_view, key_name, matches_words, navigation_verdict, redirects_view,
+        resolve_input,
     };
     use crate::config::{Search, tests::example};
     use crate::platform::{self, Target, Verdict, parses_as_url};
+
+    /// The palette, the key popups and the keys themselves all come from
+    /// actions.json: each action needs its code in inject.js, and no key two meanings.
+    #[test]
+    fn actions_match_inject_js() {
+        let actions: Vec<Action> = serde_json::from_str(ACTIONS_JSON).unwrap();
+        let inject = include_str!("../assets/inject.js");
+        let table = inject
+            .split_once("const run = {")
+            .and_then(|(_, rest)| rest.split_once("\n  };"))
+            .unwrap()
+            .0;
+        let coded: Vec<&str> = table
+            .lines()
+            .filter_map(|line| line.trim().split_once(": ").map(|(id, _)| id))
+            .collect();
+        let listed: Vec<&str> = actions.iter().map(|a| a.id.as_str()).collect();
+        let mut sorted = (coded, listed.clone());
+        sorted.0.sort_unstable();
+        sorted.1.sort_unstable();
+        assert_eq!(sorted.0, sorted.1);
+        let ids: std::collections::HashSet<_> = listed.iter().collect();
+        assert_eq!(ids.len(), listed.len());
+        let keys: Vec<&String> = actions.iter().flat_map(|a| &a.keys).collect();
+        let unique: std::collections::HashSet<_> = keys.iter().collect();
+        assert_eq!(keys.len(), unique.len());
+        assert!(actions.iter().all(|a| !a.desc.is_empty()));
+        // Each command the table sends is one Rust takes.
+        for cmd in table.split("cmd: \"").skip(1) {
+            let json = format!(
+                "{{\"cmd\": \"{}}}",
+                cmd.split('}').next().unwrap().trim_end()
+            )
+            .replace("new_tab:", "\"new_tab\":")
+            .replace("prefill:", "\"prefill\":")
+            .replace("step:", "\"step\":");
+            assert!(serde_json::from_str::<PageCmd>(&json).is_ok(), "{json}");
+        }
+    }
+
+    #[test]
+    fn key_names() {
+        assert_eq!(key_name(" a"), "SPC a");
+        assert_eq!(key_name("  "), "SPC SPC");
+        assert_eq!(key_name("gg"), "gg");
+    }
 
     #[test]
     fn options_are_not_start_input() {

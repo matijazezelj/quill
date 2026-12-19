@@ -81,7 +81,7 @@ Run **release** manually on `master` to test Apple signing, notarisation and Gat
 
 ## Data
 
-- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `session.json`, `ctl.sock` and your optional `config.json` (see [Search](#search)).
+- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `session.json`, `bookmarks.json`, `zoom.json`, `ctl.sock` and your optional `config.json` (see [Search](#search)).
 - Cookies, localStorage etc. live in a fixed-UUID WebKit data store that WebKit manages under `~/Library/WebKit/`. macOS doesn't let a WKWebView keep them in a custom folder.
 
 ## Keybindings
@@ -111,6 +111,7 @@ A key quill acts on never reaches the page: not its keydown, and not its keypres
 | `yf` | Hints: copy a link's URL |
 | `/` | Find in page: command line that highlights matches as you type (see [Find in page](#find-in-page)) |
 | `n` / `N` | Next / previous match of the last search, wrapping around |
+| `zi` / `zo` / `zz` | Zoom in / out / back to 100%, remembered per site (see [Zoom](#zoom)) |
 | `?` | Popup listing every key; Esc closes it |
 
 Space is the leader: it opens a popup listing its keys. Pausing half a second after `g` shows the `g` keys the same way. Esc closes the popup.
@@ -119,6 +120,10 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 |---|---|
 | `SPC o` / `SPC O` | Open / tab open |
 | `SPC e` | Edit URL |
+| `SPC SPC` | Command palette: every action by name, with its keys (see [Lists](#lists)) |
+| `SPC a` | Switch tab: a list of the open tabs |
+| `SPC m` / `SPC M` / `SPC D` | Bookmark this page / open a bookmark / remove this page's bookmark (see [Bookmarks](#bookmarks)) |
+| `SPC B` | Open this page in another browser |
 | `SPC t` / `SPC T` | Next / previous tab |
 | `SPC 1` … `SPC 9` / `SPC z` | Go to tab 1–9 (numbered as in the title's `[2/5]`) / back to the tab you were on before (again to return) |
 | `SPC x` / `SPC u` | Close tab / reopen closed tab |
@@ -131,7 +136,7 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 
 Command line: shows `open:` (current tab) or `tabOpen:` (new tab), and the engine a keyword search will use as you type (`open [gh]:`). Enter opens, Esc closes. What the input opens is described under [Search](#search).
 
-As you type, up to 8 completions appear above the command line: open tabs whose title or URL contains every word you typed (marked `tab`), then pages from history, ranked by how often and how recently you visited them. Tab / Shift-Tab, the arrows or Ctrl-N / Ctrl-P move through them and put the URL in the line; Enter opens the selected page, or switches to the selected tab. With nothing selected, Enter opens what you typed. Completions come only from your local history and tabs; nothing you type is sent anywhere before you press Enter.
+As you type, up to 8 completions appear above the command line: open tabs whose title or URL contains every word you typed (marked `tab`), then bookmarks (marked `mark`), then pages from history, ranked by how often and how recently you visited them. Tab / Shift-Tab, the arrows or Ctrl-N / Ctrl-P move through them and put the URL in the line; Enter opens the selected page, or switches to the selected tab. With nothing selected, Enter opens what you typed. Completions come only from your local history and tabs; nothing you type is sent anywhere before you press Enter.
 
 Menu:
 
@@ -142,6 +147,7 @@ Menu:
 | Cmd-W | Close tab (quits on the last one) |
 | Cmd-Q | Quit |
 | Cmd-C / V / X / A, Cmd-Z | Edit |
+| Cmd-= / Cmd-- / Cmd-0 | Zoom in / out / actual size |
 | Ctrl-Cmd-F | Fullscreen |
 
 Clicking a tab in the strip switches to it. With a single tab the strip is hidden, so the page starts at the top of the window. It comes back while there is status to show: a download in progress, its result for 5 seconds, "updating block lists…" or a block-list error.
@@ -149,6 +155,26 @@ Clicking a tab in the strip switches to it. With a single tab the strip is hidde
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` and `yf` resolve a frame's links against that frame's base URL.
 
 Links with `target=_blank` and `window.open()` open in a new tab. A page can only open one in response to a click or key press; popups it opens on its own (on load, from a timer) are blocked.
+
+## Lists
+
+`SPC SPC`, `SPC a`, `SPC M` and `SPC B` open a list above the command line. Typing filters it: every word has to match, but loosely, so `gh` finds "GitHub" and `clt` finds "close tab"; the best match comes first and is selected. Tab / Shift-Tab, the arrows or Ctrl-N / Ctrl-P move, Enter chooses, Esc closes.
+
+- `SPC SPC`, the command palette, lists every action with its keys and runs the one you choose. The list is `assets/actions.json`, which the keys and the `?` popup are built from too, so the three can't disagree.
+- `SPC a` lists the open tabs by title and URL and switches to the one you choose.
+- `SPC B` lists the other apps on this machine that open https links and hands them the current page: for a site that needs something quill doesn't have, such as passkeys. quill starts the browser itself (`open -a` on macOS, its desktop entry on Linux), so the link doesn't go through your default browser.
+
+## Bookmarks
+
+`SPC m` bookmarks the current page. The command line asks for a quickmark name: Enter with none just bookmarks the page, and a name (up to 32 characters, no spaces) makes it a quickmark, a page you open by typing that name in the command line, ahead of the search rules. `SPC m` on a bookmarked page shows its name to change or clear; giving a name another page has moves it here. `SPC M` lists the bookmarks to open one in the current tab; they also show up among the command line's completions, so `O` and a few letters opens one in a new tab. `SPC D` removes the current page's bookmark, and Ctrl-D in the `SPC M` list deletes the selected one, leaving the list open.
+
+They are kept in `bookmarks.json` in the data folder, as a list of `{ "url", "title", "name" }` you can edit while quill isn't running. A file quill can't read is moved to `bookmarks.json.broken` rather than overwritten.
+
+## Zoom
+
+`zi` / `zo` (Cmd-= / Cmd-- on macOS, Ctrl-= / Ctrl-- on Linux) zoom the page in steps from 50% to 300%, and `zz` (Cmd-0, Ctrl-0) goes back to 100%. The level belongs to the site, as content blocking does: every tab showing that site changes with it, and it's applied again whenever a page of the site loads. Sites that aren't at 100% are listed in `zoom.json` in the data folder.
+
+On macOS a trackpad pinch magnifies the part of the page under the pointer, and a two-finger double tap zooms to the block under it and back, as in Safari. That is a temporary close-up and isn't remembered: it's gone at the next page.
 
 ## Find in page
 

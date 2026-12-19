@@ -98,6 +98,9 @@ pub fn shortcuts(window: &tao::window::Window, on_key: impl Fn(&'static str) + '
             Some('l') => "open_location",
             Some('w') => "close_tab",
             Some('q') => "quit",
+            Some('=') => "zoom_in",
+            Some('-') => "zoom_out",
+            Some('0') => "zoom_reset",
             _ => return glib::Propagation::Proceed,
         };
         on_key(id);

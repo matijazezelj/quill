@@ -14,60 +14,68 @@
   // action: "click", "background" (open in a background tab) or "copy" (copy the link).
   const hint = (action) => () => startHints(action);
 
-  // key sequence -> [description, action]. An object action is a command for
-  // Rust; a function runs in the page. " " is the leader (Space).
-  const bindings = {
-    o: ["open", openCmd],
-    O: ["tab open", tabOpenCmd],
-    go: ["edit URL", editUrlCmd],
-    J: ["next tab", { cmd: "next_tab" }],
-    K: ["previous tab", { cmd: "prev_tab" }],
-    gt: ["next tab", { cmd: "next_tab" }],
-    x: ["close tab", { cmd: "close_tab" }],
-    X: ["reopen closed tab", { cmd: "reopen_tab" }],
-    H: ["back", { cmd: "back" }],
-    L: ["forward", { cmd: "forward" }],
-    r: ["reload", { cmd: "reload" }],
-    yy: ["copy URL", { cmd: "yank_url" }],
-    yp: ["copy last popup", () => copyPopup()],
-    yf: ["hint: copy link", hint("copy")],
-    gh: ["show headers", { cmd: "show_headers" }],
-    gr: ["show redirect chain", { cmd: "show_redirects" }],
-    gd: ["show timings", () => showTimings()],
-    gs: ["show certificate", { cmd: "show_certificate" }],
-    j: ["scroll down", scroll(() => 60)],
-    k: ["scroll up", scroll(() => -60)],
-    d: ["half page down", scroll(halfPage)],
-    u: ["half page up", scroll(() => -halfPage())],
-    gg: ["top", scrollTo(() => 0)],
-    G: ["bottom", scrollTo(() => document.documentElement.scrollHeight)],
-    f: ["hint: click", hint("click")],
-    F: ["hint: background tab", hint("background")],
-    "?": ["show all keys", () => showHelp()],
-    "/": ["search in page", { cmd: "open_find" }],
-    n: ["next match", () => findStep(1)],
-    N: ["previous match", () => findStep(-1)],
-
-    " o": ["open", openCmd],
-    " O": ["tab open", tabOpenCmd],
-    " e": ["edit URL", editUrlCmd],
-    " t": ["next tab", { cmd: "next_tab" }],
-    " T": ["previous tab", { cmd: "prev_tab" }],
-    " x": ["close tab", { cmd: "close_tab" }],
-    " u": ["reopen closed tab", { cmd: "reopen_tab" }],
-    " h": ["back", { cmd: "back" }],
-    " l": ["forward", { cmd: "forward" }],
-    " r": ["reload", { cmd: "reload" }],
-    " y": ["copy URL", { cmd: "yank_url" }],
-    " b": ["toggle blocking for site", { cmd: "toggle_blocking" }],
-    " v": ["show version", () => showPopup(`quill ${quillVersion}`, [])],
-    " z": ["last active tab", { cmd: "last_tab" }],
-    " f": ["hint: click", hint("click")],
-    " F": ["hint: background tab", hint("background")],
+  // What each action in assets/actions.json does: an object is a command for
+  // Rust, a function runs in the page.
+  const run = {
+    open: openCmd,
+    tab_open: tabOpenCmd,
+    edit_url: editUrlCmd,
+    palette: { cmd: "open_palette" },
+    tabs: { cmd: "open_tabs" },
+    next_tab: { cmd: "next_tab" },
+    prev_tab: { cmd: "prev_tab" },
+    last_tab: { cmd: "last_tab" },
+    close_tab: { cmd: "close_tab" },
+    reopen_tab: { cmd: "reopen_tab" },
+    back: { cmd: "back" },
+    forward: { cmd: "forward" },
+    reload: { cmd: "reload" },
+    bookmark: { cmd: "bookmark" },
+    bookmarks: { cmd: "open_bookmarks" },
+    unbookmark: { cmd: "unbookmark" },
+    open_elsewhere: { cmd: "open_elsewhere" },
+    zoom_in: { cmd: "zoom", step: "in" },
+    zoom_out: { cmd: "zoom", step: "out" },
+    zoom_reset: { cmd: "zoom", step: "reset" },
+    yank_url: { cmd: "yank_url" },
+    copy_popup: () => copyPopup(),
+    hint_copy: hint("copy"),
+    show_headers: { cmd: "show_headers" },
+    show_redirects: { cmd: "show_redirects" },
+    show_timings: () => showTimings(),
+    show_certificate: { cmd: "show_certificate" },
+    scroll_down: scroll(() => 60),
+    scroll_up: scroll(() => -60),
+    half_down: scroll(halfPage),
+    half_up: scroll(() => -halfPage()),
+    top: scrollTo(() => 0),
+    bottom: scrollTo(() => document.documentElement.scrollHeight),
+    hint_click: hint("click"),
+    hint_background: hint("background"),
+    find: { cmd: "open_find" },
+    find_next: () => findStep(1),
+    find_prev: () => findStep(-1),
+    toggle_blocking: { cmd: "toggle_blocking" },
+    version: () => showPopup(`quill ${quillVersion}`, []),
+    help: () => showHelp(),
   };
+
+  const act = (action) => (typeof action === "function" ? action() : send(action));
+
+  // key sequence -> [description, action], from quillActions (assets/actions.json,
+  // which the command palette lists too). " " is the leader (Space).
+  const bindings = {};
+  for (const { id, desc, keys } of quillActions) {
+    for (const k of keys) bindings[k] = [desc, run[id]];
+  }
 
   // SPC 1 … SPC 9.
   for (let n = 1; n <= 9; n++) bindings[` ${n}`] = ["go to tab <num>", { cmd: "go_to_tab", number: n }];
+
+  // Called by quill (in this world only) with the action picked in the command palette.
+  window.quillRun = (id) => {
+    if (Object.hasOwn(run, id)) act(run[id]);
+  };
 
   const NON_TEXT_INPUTS = new Set([
     "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit",
@@ -420,7 +428,7 @@
     popup = null;
   };
 
-  const seqName = (keys) => (keys.startsWith(" ") ? `SPC ${keys.slice(1)}` : keys);
+  const seqName = (keys) => (keys.startsWith(" ") ? `SPC ${keyName(keys.slice(1))}` : keys);
 
   // Text of the last popup `yp` can copy. Key-prefix popups don't count: the
   // `y` of `yp` itself would show one.
@@ -480,6 +488,9 @@
     document.documentElement.appendChild(host);
     popup = host;
   };
+
+  // Called by quill (in this world only) to say what a key just did.
+  window.quillNote = (text) => showPopup(text, [], { prefix: true });
 
   // The popups list SPC 1 … SPC 9 once, as SPC <num>.
   const numbered = (keys) => keys.replace(/[1-9]$/, "<num>");
@@ -762,9 +773,7 @@
     if (!binding && !isPrefix) return;
     consume(e);
     if (binding) {
-      const action = binding[1];
-      if (typeof action === "function") action();
-      else send(action);
+      act(binding[1]);
       return;
     }
     // The popup stays open until the next key; the leader shows it at once.
