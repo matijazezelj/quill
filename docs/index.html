@@ -100,7 +100,7 @@ footer{color:var(--soft);font-size:14px}
       <div class="logo" aria-hidden="true">q</div>
       <h1>quill: a browser you drive from the keyboard</h1>
       <p>A small browser for macOS and Linux, built in Rust on WebKit. Follow links with Vim-style keys, press Space for commands and block ads and trackers on both platforms.</p>
-      <div class="tags"><a class="gh" href="#install">Get quill 0.3.3.1</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
+      <div class="tags"><a class="gh" href="#install">Get quill 0.4.0</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
     </div>
     <div>
       <div class="win" role="img" aria-label="Mock-up of the quill window showing link hints on a page and the Space leader popup">
@@ -219,13 +219,13 @@ footer{color:var(--soft);font-size:14px}
 
 <section class="band alt" id="install">
   <div class="wrap">
-    <h2>Download quill 0.3.3.1 or build from source</h2>
+    <h2>Download quill 0.4.0 or build from source</h2>
     <div class="grid">
       <div>
         <h3>macOS 15+ · Apple Silicon</h3>
         <p>Install with <a href="https://github.com/matijazezelj/homebrew-tap">Homebrew</a></p>
         <pre><code>brew install --cask matijazezelj/tap/quill</code></pre>
-        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.3.3.1/quill-0.3.3.1-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.3.3.1">release notes</a> for verification and first launch.</p>
+        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.4.0/quill-0.4.0-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.4.0">release notes</a> for verification and first launch.</p>
         <p>Upgrading from 0.3.0 or earlier? Quit quill and replace the app manually. From 0.3.1, the release app checks for updates automatically. Click <strong>Update</strong> in the title bar to download, then <strong>Relaunch</strong> when you’re ready.</p>
         <p>The build script installs the app in <code>~/Applications</code>. You’ll need Rust installed.</p>
         <pre><code>git clone https://github.com/matijazezelj/quill.git
@@ -235,7 +235,7 @@ scripts/bundle.sh install</code></pre>
       </div>
       <div id="linux">
         <h3>Linux · WebKitGTK</h3>
-        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.3.3.1">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
+        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.4.0">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
         <p>Build from source with Rust, Bash, curl, Python 3 and the development packages for WebKitGTK 2.40+ (4.1 API), GTK 3 and GLib 2.70+.</p>
         <p>These commands install the libraries and build quill on Ubuntu 24.04.</p>
         <pre><code>sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev
