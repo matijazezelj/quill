@@ -25,7 +25,7 @@ Requires macOS 15+ (the certificate popup, `g s`, uses Security APIs added in ma
     scripts/bundle.sh            # builds target/release/quill.app
     scripts/bundle.sh install    # also installs it to ~/Applications
 
-The app has the bundle ID `dev.quill.browser`, is signed ad hoc and registers for http and https, so it can be set as the default browser (System Settings → Desktop & Dock → Default web browser). URLs handed over by macOS (links in other apps, `open -a quill https://…`) open in a new tab at the front, reusing a blank start tab. Other schemes are refused.
+Local builds are signed ad hoc. The app has the bundle ID `dev.quill.browser` and registers for http and https, so it can be set as the default browser (System Settings → Desktop & Dock → Default web browser). URLs handed over by macOS (links in other apps, `open -a quill https://…`) open in a new tab at the front, reusing a blank start tab. Other schemes are refused.
 
 WebKit keeps the bundled app's cookies and site data in `~/Library/WebKit/dev.quill.browser/`, while the bare binary (`cargo run`) uses `~/Library/WebKit/quill/`. On its first install the script copies the binary's store into the app's folder (only if that folder doesn't exist yet), so logins carry over once; after that the two are separate. History, session and the control socket are shared, so only one of them can run at a time.
 
@@ -75,7 +75,9 @@ Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml` runs `.github/wo
 
     gh attestation verify quill-0.3.1-macos-arm64.zip -R matijazezelj/quill
 
-Mac release builds are signed ad hoc, not notarised (that needs a Developer ID), so Gatekeeper blocks the first launch: right-click the app and choose Open, or remove the quarantine flag with `xattr -dr com.apple.quarantine`.
+The 0.3.1 Mac ZIP was signed ad hoc. For subsequent releases a separate macOS job checks the build digest, signs Sparkle and quill with Developer ID, submits the app to Apple for notarisation and staples the ticket. Sparkle signs the final ZIP. A signing or notarisation failure blocks publication.
+
+Run **release** manually on `master` to test Apple signing, notarisation and Gatekeeper assessment without publishing or updating Homebrew. The job uses `APPLE_DEVELOPER_ID_P12` (base64), `APPLE_DEVELOPER_ID_P12_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` and `APPLE_API_KEY_P8` (raw PEM or base64) from GitHub Actions secrets.
 
 ## Data
 
