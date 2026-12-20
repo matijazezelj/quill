@@ -75,6 +75,10 @@ a{color:var(--accent)}
 .flow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:22px 0 6px;font-weight:600}
 .flow span{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .flow b{color:var(--accent);font-size:20px}
+#screenshots{margin:40px 0 10px}
+.gallery figure{margin:0}
+.gallery img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px}
+.gallery figcaption{margin-top:10px}
 video{display:block;width:100%;height:auto;margin-top:20px;border-radius:12px;background:#1b1c22;box-shadow:0 20px 50px -25px #0008}
 .bars{margin-top:22px;display:grid;gap:12px;max-width:820px}
 .bar-row{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:14px;align-items:center}
@@ -130,7 +134,7 @@ footer{color:var(--soft);font-size:14px}
 </header>
 
 <nav class="jump scroll" aria-label="Sections">
-  <a href="#demo">Demo</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#memory">Size &amp; memory</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#linux">Linux</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
+  <a href="#demo">Demo</a><a href="#screenshots">Screenshots</a><a href="#keys">Keys</a><a href="#browsing">Browsing</a><a href="#blocking">Blocking</a><a href="#memory">Size &amp; memory</a><a href="#raycast">Raycast &amp; socket</a><a href="#mac">macOS</a><a href="#linux">Linux</a><a href="#security">Security</a><a href="#limits">Limits</a><a href="#install">Install</a>
 </nav>
 
 <section class="band" id="demo">
@@ -141,6 +145,34 @@ footer{color:var(--soft);font-size:14px}
       <source src="quill-demo.mp4" type="video/mp4">
       <a href="quill-demo.mp4">Download the demo video (MP4, 2 MB)</a>
     </video>
+    <h3 id="screenshots">Screenshots</h3>
+    <p>Select a screenshot to see it full size.</p>
+    <div class="grid gallery">
+      <figure>
+        <a href="screenshots/reading.png"><img src="screenshots/reading.png" width="840" height="520" loading="lazy" alt="Rust homepage filling the window"></a>
+        <figcaption>A single tab leaves the whole window for the page.</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/private.png"><img src="screenshots/private.png" width="840" height="520" loading="lazy" alt="Yellow link hints on Rust with a purple private tab and pinned load timings"></a>
+        <figcaption><kbd>SPC p</kbd> opens a private tab. Press <kbd>f</kbd> to show link hints.</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/palette.png"><img src="screenshots/palette.png" width="840" height="520" loading="lazy" alt="Command palette listing actions and shortcuts"></a>
+        <figcaption><kbd>SPC SPC</kbd> opens the command palette.</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/tabs.png"><img src="screenshots/tabs.png" width="840" height="520" loading="lazy" alt="Tab switcher listing Rust, Go and Python"></a>
+        <figcaption><kbd>SPC a</kbd> lets you search open tabs.</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/timings.png"><img src="screenshots/timings.png" width="840" height="520" loading="lazy" alt="Page load breakdown with request count and transfer size"></a>
+        <figcaption><kbd>gd</kbd> shows load timings. <kbd>gD</kbd> pins them to the tab strip.</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/usage.png"><img src="screenshots/usage.png" width="840" height="520" loading="lazy" alt="Memory and CPU readings for the active tab, all tabs and quill on macOS"></a>
+        <figcaption><kbd>gm</kbd> shows memory and CPU usage.</figcaption>
+      </figure>
+    </div>
   </div>
 </section>
 

@@ -4,6 +4,10 @@ A minimal, keyboard-driven browser for macOS (Apple Silicon) and Linux, built on
 
 [Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.4.1](https://github.com/matijazezelj/quill/releases/tag/v0.4.1)
 
+![Three tabs with yellow link hints on the Rust homepage](docs/screenshots/hints.png)
+
+Press `f`, then type the letters on a link to follow it. [See more screenshots](https://matijazezelj.github.io/quill/#screenshots).
+
 On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap](https://github.com/matijazezelj/homebrew-tap) with
 
     brew install --cask matijazezelj/tap/quill
@@ -165,7 +169,11 @@ Links with `target=_blank` and `window.open()` open in a new tab. A page can onl
 `SPC SPC`, `SPC a`, `SPC M` and `SPC B` open a list above the command line. Typing filters it: every word has to match, but loosely, so `gh` finds "GitHub" and `clt` finds "close tab"; the best match comes first and is selected. Tab / Shift-Tab, the arrows or Ctrl-N / Ctrl-P move, Enter chooses, Esc closes.
 
 - `SPC SPC`, the command palette, lists every action with its keys and runs the one you choose. The list is `assets/actions.json`, which the keys and the `?` popup are built from too, so the three can't disagree.
+  ![Command palette showing actions and their shortcuts](docs/screenshots/commands.png)
+
 - `SPC a` lists the open tabs by title and URL and switches to the one you choose.
+  ![Tab switcher with the Rust tab selected above Go and Python](docs/screenshots/switcher.png)
+
 - `SPC B` lists the other apps on this machine that open https links and hands them the current page: for a site that needs something quill doesn't have, such as passkeys. quill starts the browser itself (`open -a` on macOS, its desktop entry on Linux), so the link doesn't go through your default browser.
 
 ## Bookmarks
@@ -184,6 +192,8 @@ On macOS a trackpad pinch magnifies the part of the page under the pointer, and 
 
 `SPC p` opens a private tab: its tab is purple in the strip and the title says `[private]`. Private tabs keep their cookies, storage and cache in memory, apart from your normal tabs: you start signed out everywhere, and everything is gone when the last private tab closes. All private tabs open at the same time share that one session, so a login in one holds in the others.
 
+![A purple private Rust tab next to a normal tab with load timings pinned](docs/screenshots/strip.png)
+
 A private tab stays out of `history.db`, out of `session.json` (it isn't restored after a restart) and out of the closed tabs `X` reopens. Tabs it opens are private too: links with `target=_blank`, `F` hints and `O`. Its zoom changes apply to that tab only and aren't saved.
 
 What is still kept, because you asked for it: downloads, bookmarks you add with `SPC m`, and a site you turn content blocking off for with `SPC b` (it's written to `unblocked-sites.txt`). Completions in a private tab still read your history and bookmarks. Private tabs hide nothing from the sites you visit or your network; they only keep this machine from remembering.
@@ -196,7 +206,13 @@ Links from other apps, the control socket's `open` and `X` always open normal ta
 
 The requests and bytes are what the page fetched until its load event: the document and every resource that had arrived by then, as WebKit's resource timing reports them. A `+` after the size means it's a lower bound: responses from other sites that don't allow timing (no `Timing-Allow-Origin`) report no size, and WebKit keeps only the first 250 entries. What came from the cache counts as a request of no bytes.
 
+Press `gd` for the full breakdown.
+
+![Page timings showing five requests and 2.1 MB transferred by the load event](docs/screenshots/load-details.png)
+
 `gm` measures twice, half a second apart, and shows memory and how busy the processes were in between (100% is one core). On macOS that's this tab's web process, every tab's together, and quill itself; memory is the footprint Activity Monitor shows. WebKit's shared network and GPU processes aren't included, and the tab's process is found through a private WebKit call, so a row says `not known` if a macOS update takes it away. On Linux the rows are quill and all of WebKitGTK's processes together (resident memory), since it doesn't say which process serves which tab.
+
+![Memory and CPU usage for this tab, all tabs and quill on macOS](docs/screenshots/processes.png)
 
 ## Find in page
 
