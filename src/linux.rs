@@ -34,7 +34,8 @@ use webkit2gtk::{
     Download, DownloadExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
     PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt,
     URIRequestExt, URIResponse, URIResponseExt, UserContentInjectedFrames, UserContentManager,
-    UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContextExt, WebView, WebViewExt,
+    UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebView,
+    WebViewExt,
 };
 
 pub use crate::web::{
@@ -121,8 +122,9 @@ struct DownloadState {
     done: Box<dyn Fn(PathBuf, bool)>,
     /// The tab each live web view belongs to.
     tabs: RefCell<Vec<(glib::WeakRef<WebView>, u64)>>,
-    /// Set once the shared web context reports its downloads here.
-    watching: Cell<bool>,
+    /// The web contexts that report their downloads here: the shared one, and
+    /// the private tabs' while they have one.
+    watching: RefCell<Vec<glib::WeakRef<WebContext>>>,
 }
 
 impl DownloadState {
@@ -185,7 +187,7 @@ pub fn downloads(
         decide: Box::new(decide),
         done: Box::new(done),
         tabs: RefCell::new(Vec::new()),
-        watching: Cell::new(false),
+        watching: RefCell::default(),
     }))
 }
 
@@ -251,11 +253,17 @@ pub fn guard_navigation(
 ) -> NavGuard {
     let state = &downloads.0;
     state.tabs.borrow_mut().push((web_view.downgrade(), tab));
-    if !state.watching.replace(true)
-        && let Some(context) = web_view.context()
-    {
-        let state = state.clone();
-        context.connect_download_started(move |_, download| state.adopt(download));
+    if let Some(context) = web_view.context() {
+        let mut watching = state.watching.borrow_mut();
+        watching.retain(|c| c.upgrade().is_some());
+        if !watching
+            .iter()
+            .any(|c| c.upgrade().as_ref() == Some(&context))
+        {
+            watching.push(context.downgrade());
+            let state = state.clone();
+            context.connect_download_started(move |_, download| state.adopt(download));
+        }
     }
 
     track_page(web_view);

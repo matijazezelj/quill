@@ -11,6 +11,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod session;
+mod usage;
 mod web;
 mod zoom;
 
@@ -117,6 +118,11 @@ enum UserEvent {
         tab: u64,
         url: String,
     },
+    /// The rows `gm` asked for, measured off the main thread.
+    Usage {
+        tab: u64,
+        rows: Vec<(&'static str, String)>,
+    },
 }
 
 // Page messages come from untrusted page JS: anything that doesn't parse into
@@ -151,6 +157,21 @@ enum PageCmd {
     OpenBookmarks,
     OpenElsewhere,
     Zoom { step: ZoomStep },
+    PinTimings,
+    ShowUsage,
+    OpenPrivate,
+    LoadStats(LoadStats),
+}
+
+/// How a page's load went, sent once its load event is over.
+#[derive(Debug, Deserialize)]
+struct LoadStats {
+    first_byte: f64,
+    dom_ready: f64,
+    load: f64,
+    requests: u32,
+    bytes: f64,
+    partial: bool,
 }
 
 #[derive(Debug, Deserialize, Clone, Copy)]
@@ -379,6 +400,7 @@ fn build_menu() -> Menu {
         true,
         &[
             &item("new_tab", "New Tab", "CmdOrCtrl+T"),
+            &item("private_tab", "New Private Tab", "CmdOrCtrl+Shift+N"),
             &item("open_location", "Open Location", "CmdOrCtrl+L"),
             &PredefinedMenuItem::separator(),
             &item("close_tab", "Close Tab", "CmdOrCtrl+W"),
@@ -453,6 +475,30 @@ fn find_label(current: usize, total: usize, capped: bool) -> String {
         _ if capped => format!("{current}/{total}+"),
         _ => format!("{current}/{total}"),
     }
+}
+
+/// A page's load for the tab strip: `first byte 120 ms · dom 340 ms · load 512 ms · 34 requests, 1.2 MB`.
+/// None for numbers no load produces, as the page's script sent them.
+fn load_stats_label(stats: &LoadStats) -> Option<String> {
+    let times = [stats.first_byte, stats.dom_ready, stats.load];
+    let sane = |v: f64| v.is_finite() && (0.0..1e12).contains(&v);
+    if !times.iter().all(|&v| sane(v)) || !sane(stats.bytes) {
+        return None;
+    }
+    let size = match stats.bytes {
+        b if b < 1024.0 => format!("{b:.0} B"),
+        b if b < 1024.0 * 1024.0 => format!("{:.0} KB", b / 1024.0),
+        b => format!("{:.1} MB", b / 1024.0 / 1024.0),
+    };
+    Some(format!(
+        "first byte {:.0} ms · dom {:.0} ms · load {:.0} ms · {} request{}, {size}{}",
+        stats.first_byte,
+        stats.dom_ready,
+        stats.load,
+        stats.requests,
+        if stats.requests == 1 { "" } else { "s" },
+        if stats.partial { "+" } else { "" }
+    ))
 }
 
 /// A key sequence as the popups write it: `SPC a`, `gg`.
@@ -729,6 +775,13 @@ struct Tab {
     mode: Mode,
     /// History row of the current page, for filling in its title later.
     visit: Option<i64>,
+    /// How the current page's load went, once it has (see `load_stats_label`).
+    load_stats: Option<String>,
+    /// Shares the private tabs' in-memory store, and leaves no history,
+    /// session entry or closed tab behind.
+    private: bool,
+    /// A private tab's own zoom, once changed: nothing about its sites is saved.
+    zoom: Option<f64>,
 }
 
 /// A loaded set of block lists: (generation, identifiers, the lists that loaded, why others failed).
@@ -783,6 +836,11 @@ struct Browser {
     actions: Vec<Action>,
     /// What the list in the command line chooses from (`CmdTarget::Pick`).
     picks: Vec<Pick>,
+    /// `gD`: the tab strip shows each page's load timings, until quill quits.
+    timings_pinned: bool,
+    /// What the private tabs share, while there are any.
+    #[cfg(target_os = "macos")]
+    private_store: Option<platform::PrivateStore>,
 }
 
 impl Browser {
@@ -881,10 +939,13 @@ impl Browser {
             zoom: zoom::Zoom::load(data_dir().join("zoom.json")),
             actions: serde_json::from_str(ACTIONS_JSON).expect("assets/actions.json"),
             picks: Vec::new(),
+            timings_pinned: false,
+            #[cfg(target_os = "macos")]
+            private_store: None,
         }
     }
 
-    fn build_tab(&mut self, url: &str) -> Tab {
+    fn build_tab(&mut self, url: &str, private: bool) -> Tab {
         let id = self.next_id;
         self.next_id += 1;
         let (p1, p2, p3, p4, p5) = (
@@ -899,8 +960,13 @@ impl Browser {
         };
         #[cfg(target_os = "macos")]
         let (builder, content, host) = {
+            let store = private.then(|| {
+                &*self
+                    .private_store
+                    .get_or_insert_with(platform::private_store)
+            });
             let (config, content) =
-                platform::tab_configuration(DATA_STORE_ID, INJECT_JS, on_page_msg);
+                platform::tab_configuration(DATA_STORE_ID, store, INJECT_JS, on_page_msg);
             let builder = WebViewBuilder::new()
                 .with_webview_configuration(config)
                 .with_url(START_URL)
@@ -915,9 +981,19 @@ impl Browser {
         // wry's navigation and download handlers stay out on Linux, where they
         // would answer before the navigation guard, which does both jobs there.
         // The first load waits until inject.js is in place, below.
+        // A private tab gets an ephemeral context of its own from wry, unless
+        // there's a private tab already: related views share one.
         #[cfg(target_os = "linux")]
         let (builder, host) = (
-            WebViewBuilder::new_with_web_context(&mut self.web_context),
+            if !private {
+                WebViewBuilder::new_with_web_context(&mut self.web_context)
+            } else if let Some(other) = self.tabs.iter().find(|t| t.private) {
+                WebViewBuilder::new()
+                    .with_incognito(true)
+                    .with_related_view(other.webview.webview())
+            } else {
+                WebViewBuilder::new().with_incognito(true)
+            },
             &self.container,
         );
         let builder = builder
@@ -979,11 +1055,20 @@ impl Browser {
             lazy: false,
             mode: Mode::Normal,
             visit: None,
+            load_stats: None,
+            private,
+            zoom: None,
         }
     }
 
-    fn open_tab(&mut self, url: &str) {
-        let tab = self.build_tab(url);
+    /// Whether a tab opened from the active one is private: links, hints and
+    /// `O` in a private tab stay private.
+    fn in_private(&self) -> bool {
+        self.tabs.get(self.active).is_some_and(|t| t.private)
+    }
+
+    fn open_tab(&mut self, url: &str, private: bool) {
+        let tab = self.build_tab(url, private);
         let index = if self.tabs.is_empty() {
             0
         } else {
@@ -997,7 +1082,7 @@ impl Browser {
     /// so a cold launch with a URL doesn't leave an empty start tab behind.
     fn open_external(&mut self, url: &str) {
         let tab = &mut self.tabs[self.active];
-        if tab.url == START_URL && tab.pending_url.is_none() && !tab.lazy {
+        if tab.url == START_URL && tab.pending_url.is_none() && !tab.lazy && !tab.private {
             if tab.blank_ready {
                 let _ = tab.webview.load_url(url);
                 // Stop it looking blank, so a second URL in the same batch gets its own tab.
@@ -1006,13 +1091,13 @@ impl Browser {
                 tab.pending_url = Some(url.to_string());
             }
         } else {
-            self.open_tab(url);
+            self.open_tab(url, false);
         }
         self.window.set_focus();
     }
 
     fn open_background_tab(&mut self, url: &str) {
-        let tab = self.build_tab(url);
+        let tab = self.build_tab(url, self.in_private());
         self.tabs.insert(self.active + 1, tab);
         self.refresh_chrome();
     }
@@ -1061,9 +1146,15 @@ impl Browser {
             Some(url) => url,
             None => tab.webview.url().unwrap_or(tab.url),
         };
-        self.closed.push(url);
-        if self.closed.len() > MAX_CLOSED {
-            self.closed.remove(0);
+        if !tab.private {
+            self.closed.push(url);
+            if self.closed.len() > MAX_CLOSED {
+                self.closed.remove(0);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if !self.tabs.iter().any(|t| t.private) {
+            self.private_store = None;
         }
         if self.tabs.is_empty() {
             session::save(&self.session_path, &session::Session::default());
@@ -1417,7 +1508,14 @@ impl Browser {
         });
     }
 
-    /// Zooms the active page's site, in every tab showing it.
+    /// `SPC p`: a private tab with the command line open on it.
+    fn open_private(&mut self) {
+        self.open_tab(START_URL, true);
+        self.open_cmdline(false, false);
+    }
+
+    /// Zooms the active page's site, in every tab showing it. A private tab
+    /// zooms alone, so its site isn't written down.
     fn step_zoom(&mut self, step: ZoomStep) {
         let Some(site) = blocking::site_of(&self.tabs[self.active].committed_url) else {
             return self.note("no site to zoom");
@@ -1427,13 +1525,79 @@ impl Browser {
             ZoomStep::Out => zoom::Step::Out,
             ZoomStep::Reset => zoom::Step::Reset,
         };
+        let tab = &mut self.tabs[self.active];
+        if tab.private {
+            let level = zoom::stepped(tab.zoom.unwrap_or_else(|| self.zoom.level(&site)), step);
+            tab.zoom = Some(level);
+            let _ = tab.webview.zoom(level);
+            return self.note(&format!(
+                "zoom {} (this private tab only)",
+                zoom::percent(level)
+            ));
+        }
         let level = self.zoom.step(&site, step);
         for tab in &self.tabs {
-            if blocking::site_of(&tab.committed_url).as_deref() == Some(&site) {
+            if !tab.private && blocking::site_of(&tab.committed_url).as_deref() == Some(&site) {
                 let _ = tab.webview.zoom(level);
             }
         }
         self.note(&format!("zoom {}", zoom::percent(level)));
+    }
+
+    /// The processes `gm` reports, by row. macOS tells which process shows a
+    /// tab but not its network process; on Linux every WebKit process is
+    /// quill's child, but which tab it serves isn't known.
+    #[cfg(target_os = "macos")]
+    fn usage_groups(&self) -> Vec<(&'static str, Vec<u32>)> {
+        let pid = |tab: &Tab| platform::web_process_id(&tab.webview.webview());
+        let mut all: Vec<u32> = self.tabs.iter().filter_map(pid).collect();
+        all.sort_unstable();
+        all.dedup();
+        vec![
+            (
+                "this tab",
+                pid(&self.tabs[self.active]).into_iter().collect(),
+            ),
+            ("all tabs", all),
+            ("quill", vec![std::process::id()]),
+        ]
+    }
+
+    #[cfg(target_os = "linux")]
+    fn usage_groups(&self) -> Vec<(&'static str, Vec<u32>)> {
+        vec![
+            ("web processes", usage::descendants(std::process::id())),
+            ("quill", vec![std::process::id()]),
+        ]
+    }
+
+    /// Measures twice, half a second apart and off this thread, so the popup
+    /// can say how busy the processes are and not only what they've used.
+    fn show_usage(&self) {
+        const BETWEEN: std::time::Duration = std::time::Duration::from_millis(500);
+        let groups = self.usage_groups();
+        let (proxy, tab) = (self.proxy.clone(), self.tabs[self.active].id);
+        std::thread::spawn(move || {
+            let look = || -> Vec<usage::Usage> {
+                groups.iter().map(|(_, pids)| usage::total(pids)).collect()
+            };
+            let (before, started) = (look(), std::time::Instant::now());
+            std::thread::sleep(BETWEEN);
+            let (after, seconds) = (look(), started.elapsed().as_secs_f64());
+            let rows = groups
+                .iter()
+                .zip(before.iter().zip(&after))
+                .map(|((name, pids), (&b, &a))| match pids.len() {
+                    0 => (*name, "not known".to_string()),
+                    1 => (*name, usage::label(b, a, seconds)),
+                    n => (
+                        *name,
+                        format!("{} ({n} processes)", usage::label(b, a, seconds)),
+                    ),
+                })
+                .collect();
+            let _ = proxy.send_event(UserEvent::Usage { tab, rows });
+        });
     }
 
     /// Says what a key did, in a popup on the active page.
@@ -1575,7 +1739,7 @@ impl Browser {
         let unblocked =
             blocking::site_of(&active.committed_url).is_some_and(|s| self.unblocked.covers(&s));
         self.window.set_title(&format!(
-            "[{}/{}] {}{}{}",
+            "[{}/{}] {}{}{}{}",
             self.active + 1,
             self.tabs.len(),
             label(active),
@@ -1584,15 +1748,22 @@ impl Browser {
                 Mode::Insert => " [insert]",
                 Mode::Iframe => " [iframe]",
             },
+            if active.private { " [private]" } else { "" },
             if unblocked { " [unblocked]" } else { "" }
         ));
         let list: Vec<serde_json::Value> = self
             .tabs
             .iter()
             .enumerate()
-            .map(|(i, t)| serde_json::json!({ "id": t.id, "title": label(t), "active": i == self.active }))
+            .map(|(i, t)| serde_json::json!({ "id": t.id, "title": label(t), "active": i == self.active, "private": t.private }))
             .collect();
+        let timings = match &active.load_stats {
+            _ if !self.timings_pinned => "",
+            Some(stats) => stats,
+            None => "loading…",
+        };
         let status = [
+            timings,
             if unblocked { "unblocked" } else { "" },
             self.blocking_status.as_str(),
             self.download_status.as_str(),
@@ -1610,6 +1781,7 @@ impl Browser {
         let _ = self.strip.evaluate_script(&js);
         // "unblocked" alone doesn't bring it back: the title shows that too.
         let show = self.tabs.len() > 1
+            || self.timings_pinned
             || !self.blocking_status.is_empty()
             || !self.download_status.is_empty();
         if show != self.strip_shown.get() {
@@ -1622,10 +1794,15 @@ impl Browser {
 
     fn save_session(&self) {
         let session = session::Session {
-            active: self.active,
+            // Counted among the tabs that are saved.
+            active: self.tabs[..self.active]
+                .iter()
+                .filter(|t| !t.private)
+                .count(),
             tabs: self
                 .tabs
                 .iter()
+                .filter(|t| !t.private)
                 .map(|t| session::SavedTab {
                     url: t.pending_url.clone().unwrap_or_else(|| t.url.clone()),
                     title: t.title.clone(),
@@ -1642,7 +1819,7 @@ impl Browser {
             let Some(url) = resolve_input(&saved_tab.url, &self.search) else {
                 continue;
             };
-            let mut tab = self.build_tab(&url);
+            let mut tab = self.build_tab(&url, false);
             tab.title = saved_tab.title;
             tab.lazy = i != active;
             self.tabs.push(tab);
@@ -1703,7 +1880,7 @@ impl Browser {
                     return Reply::err("refused or empty url");
                 };
                 if new_tab {
-                    self.open_tab(&url);
+                    self.open_tab(&url, false);
                 } else {
                     let _ = active.load_url(&url);
                 }
@@ -1714,7 +1891,7 @@ impl Browser {
                     .iter()
                     .enumerate()
                     .map(|(i, t)| {
-                        json!({ "id": t.id, "title": t.title, "url": t.url, "active": i == self.active })
+                        json!({ "id": t.id, "title": t.title, "url": t.url, "active": i == self.active, "private": t.private })
                     })
                     .collect(),
             )),
@@ -1771,6 +1948,7 @@ impl Browser {
         match event {
             UserEvent::Menu(id) => match id.as_str() {
                 "new_tab" => self.open_cmdline(true, false),
+                "private_tab" => self.open_private(),
                 "open_location" => self.open_cmdline(false, true),
                 "close_tab" => return self.close_tab(self.active),
                 "zoom_in" => self.step_zoom(ZoomStep::In),
@@ -1790,6 +1968,13 @@ impl Browser {
                 if let Ok(PageCmd::Mode { mode }) = cmd {
                     self.tabs[index].mode = mode;
                     self.refresh_chrome();
+                    return true;
+                }
+                if let Ok(PageCmd::LoadStats(stats)) = &cmd {
+                    self.tabs[index].load_stats = load_stats_label(stats);
+                    if self.timings_pinned {
+                        self.refresh_chrome();
+                    }
                     return true;
                 }
                 // Background tabs don't get to drive the browser.
@@ -1852,6 +2037,18 @@ impl Browser {
                     Ok(PageCmd::OpenBookmarks) => self.open_bookmarks(),
                     Ok(PageCmd::OpenElsewhere) => self.open_elsewhere(),
                     Ok(PageCmd::Zoom { step }) => self.step_zoom(step),
+                    Ok(PageCmd::PinTimings) => {
+                        self.timings_pinned = !self.timings_pinned;
+                        self.refresh_chrome();
+                        self.note(if self.timings_pinned {
+                            "timings stay in the tab strip (gD again to stop)"
+                        } else {
+                            "timings no longer shown"
+                        });
+                    }
+                    Ok(PageCmd::ShowUsage) => self.show_usage(),
+                    Ok(PageCmd::OpenPrivate) => self.open_private(),
+                    Ok(PageCmd::LoadStats(_)) => {}
                     Ok(PageCmd::FindCount(count)) => {
                         let label = find_label(count.current, count.total, count.capped);
                         let label = serde_json::to_string(&label).unwrap();
@@ -1880,7 +2077,7 @@ impl Browser {
                     Ok(PageCmd::CloseTab) => return self.close_tab(self.active),
                     Ok(PageCmd::ReopenTab) => {
                         if let Some(url) = self.closed.pop() {
-                            self.open_tab(&url);
+                            self.open_tab(&url, false);
                         }
                     }
                     Err(e) => eprintln!("{APP_NAME}: ignored page message: {e}"),
@@ -1904,7 +2101,7 @@ impl Browser {
                                 quickmark.or_else(|| resolve_input(&text, &self.search))
                             {
                                 if new_tab {
-                                    self.open_tab(&url);
+                                    self.open_tab(&url, self.in_private());
                                 } else {
                                     let _ = self.tabs[self.active].webview.load_url(&url);
                                 }
@@ -1980,11 +2177,17 @@ impl Browser {
             UserEvent::Committed { tab, url } => {
                 if let Some(i) = self.index_of(tab) {
                     // WebKit keeps a view's zoom across pages; each site has its own.
-                    let level = blocking::site_of(&url).map_or(1.0, |s| self.zoom.level(&s));
-                    let _ = self.tabs[i].webview.zoom(level);
+                    let saved = blocking::site_of(&url).map_or(1.0, |s| self.zoom.level(&s));
+                    let _ = self.tabs[i]
+                        .webview
+                        .zoom(self.tabs[i].zoom.unwrap_or(saved));
                     self.tabs[i].committed_url = url.clone();
                     self.tabs[i].visit = None;
-                    if url != START_URL {
+                    self.tabs[i].load_stats = None;
+                    if self.timings_pinned && i == self.active {
+                        self.refresh_chrome();
+                    }
+                    if url != START_URL && !self.tabs[i].private {
                         match self.history.add_visit(&url, "") {
                             Ok(visit) => self.tabs[i].visit = Some(visit),
                             Err(e) => eprintln!("{APP_NAME}: history: {e}"),
@@ -2060,12 +2263,21 @@ impl Browser {
                     }
                 }
             }
+            UserEvent::Usage { tab, rows } => {
+                if self.index_of(tab) == Some(self.active) {
+                    let js = format!(
+                        "window.quillShowUsage?.({})",
+                        serde_json::to_string(&rows).unwrap()
+                    );
+                    platform::run_in_quill_world(&self.tabs[self.active].webview.webview(), &js);
+                }
+            }
             UserEvent::NewWindow { tab, url } => {
                 if self.index_of(tab) == Some(self.active)
                     && url.len() <= MAX_URL_LEN
                     && allow_navigation(&url)
                 {
-                    self.open_tab(&url);
+                    self.open_tab(&url, self.in_private());
                 }
             }
             UserEvent::Url { tab, url } => {
@@ -2165,8 +2377,8 @@ fn main() {
     browser.load_blocking();
     browser.restore(saved);
     match arg_url(&browser.search) {
-        Some(url) => browser.open_tab(&url),
-        None if browser.tabs.is_empty() => browser.open_tab(START_URL),
+        Some(url) => browser.open_tab(&url, false),
+        None if browser.tabs.is_empty() => browser.open_tab(START_URL, false),
         None => {}
     }
     let mut browser = Some(browser);
@@ -2225,8 +2437,8 @@ fn main() {
 mod tests {
     use super::{
         ACTIONS_JSON, Action, FindCount, MAX_REDIRECT_URL, PageCmd, certificate_view, cookie_names,
-        find_label, headers_view, key_name, matches_words, navigation_verdict, redirects_view,
-        resolve_input,
+        find_label, headers_view, key_name, load_stats_label, matches_words, navigation_verdict,
+        redirects_view, resolve_input,
     };
     use crate::config::{Search, tests::example};
     use crate::platform::{self, Target, Verdict, parses_as_url};
@@ -2268,6 +2480,35 @@ mod tests {
             .replace("step:", "\"step\":");
             assert!(serde_json::from_str::<PageCmd>(&json).is_ok(), "{json}");
         }
+    }
+
+    #[test]
+    fn load_stats_for_the_strip() {
+        let stats = |json: &str| match serde_json::from_str::<PageCmd>(json) {
+            Ok(PageCmd::LoadStats(stats)) => load_stats_label(&stats),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            stats(
+                r#"{"cmd":"load_stats","first_byte":120.4,"dom_ready":340,"load":512.6,"requests":34,"bytes":1258291,"partial":false}"#
+            )
+            .unwrap(),
+            "first byte 120 ms · dom 340 ms · load 513 ms · 34 requests, 1.2 MB"
+        );
+        assert_eq!(
+            stats(
+                r#"{"cmd":"load_stats","first_byte":0,"dom_ready":5,"load":9,"requests":1,"bytes":2048,"partial":true}"#
+            )
+            .unwrap(),
+            "first byte 0 ms · dom 5 ms · load 9 ms · 1 request, 2 KB+"
+        );
+        assert_eq!(
+            stats(
+                r#"{"cmd":"load_stats","first_byte":-1,"dom_ready":5,"load":9,"requests":1,"bytes":2048,"partial":true}"#
+            ),
+            None
+        );
+        assert!(serde_json::from_str::<PageCmd>(r#"{"cmd":"load_stats","load":"x"}"#).is_err());
     }
 
     #[test]

@@ -44,14 +44,7 @@ impl Zoom {
 
     /// Moves the site one step and saves; returns the new level.
     pub fn step(&mut self, site: &str, step: Step) -> f64 {
-        let current = self.level(site);
-        let level = match step {
-            Step::In => LADDER.iter().find(|&&rung| rung > current + TOLERANCE),
-            Step::Out => LADDER.iter().rfind(|&&rung| rung < current - TOLERANCE),
-            Step::Reset => Some(&1.0),
-        }
-        .copied()
-        .unwrap_or(current);
+        let level = stepped(self.level(site), step);
         if (level - 1.0).abs() < TOLERANCE {
             self.levels.remove(site);
         } else {
@@ -72,6 +65,17 @@ impl Zoom {
             eprintln!("quill: cannot save zoom {}: {e}", self.path.display());
         }
     }
+}
+
+/// The level one step from `current`, staying put at the ends of the ladder.
+pub fn stepped(current: f64, step: Step) -> f64 {
+    match step {
+        Step::In => LADDER.iter().find(|&&rung| rung > current + TOLERANCE),
+        Step::Out => LADDER.iter().rfind(|&&rung| rung < current - TOLERANCE),
+        Step::Reset => Some(&1.0),
+    }
+    .copied()
+    .unwrap_or(current)
 }
 
 /// "110%"

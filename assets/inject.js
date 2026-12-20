@@ -20,6 +20,7 @@
     open: openCmd,
     tab_open: tabOpenCmd,
     edit_url: editUrlCmd,
+    private_tab: { cmd: "open_private" },
     palette: { cmd: "open_palette" },
     tabs: { cmd: "open_tabs" },
     next_tab: { cmd: "next_tab" },
@@ -43,6 +44,8 @@
     show_headers: { cmd: "show_headers" },
     show_redirects: { cmd: "show_redirects" },
     show_timings: () => showTimings(),
+    pin_timings: { cmd: "pin_timings" },
+    show_usage: { cmd: "show_usage" },
     show_certificate: { cmd: "show_certificate" },
     scroll_down: scroll(() => 60),
     scroll_up: scroll(() => -60),
@@ -521,11 +524,43 @@
   };
 
   const copyPopup = () => {
-    if (!copyable) return showPopup("nothing to copy: open a popup first (gh, gs, gr, gd, SPC v, ?)", [], { prefix: true });
+    if (!copyable) return showPopup("nothing to copy: open a popup first (gh, gs, gr, gd, gm, SPC v, ?)", [], { prefix: true });
     const { msg, kept, cut } = copyMessage(copyable);
     send(msg);
     showPopup(cut ? `copied to clipboard (cut to ${kept} characters)` : "copied to clipboard", [], { prefix: true });
   };
+
+  const sizeText = (bytes) =>
+    bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+  // WebKit keeps this many resource entries unless the page asks for more.
+  const RESOURCE_BUFFER = 250;
+
+  // What the page fetched until its load event: the document and everything
+  // that had arrived by then. `partial` when the bytes are a lower bound: a
+  // cross-origin response that doesn't allow timing reports no size (nor a
+  // response start), and entries past the buffer are lost. What came from the
+  // cache counts as a request of no bytes.
+  const loadTotals = (t) => {
+    if (!(t.loadEventEnd > 0)) return null;
+    const all = performance.getEntriesByType("resource");
+    const fetched = all.filter((r) => r.responseEnd <= t.loadEventEnd);
+    return {
+      requests: fetched.length + 1,
+      bytes: fetched.reduce((sum, r) => sum + r.transferSize, t.transferSize),
+      partial: all.length >= RESOURCE_BUFFER || fetched.some((r) => r.responseStart === 0 && !r.name.startsWith(`${location.origin}/`)),
+    };
+  };
+
+  // For the tab strip (`gD`): loadEventEnd is only set once the load handlers return.
+  window.addEventListener("load", () =>
+    setTimeout(() => {
+      const t = performance.getEntriesByType("navigation")[0];
+      const totals = t && loadTotals(t);
+      if (!totals) return;
+      send({ cmd: "load_stats", first_byte: t.responseStart, dom_ready: t.domContentLoadedEventEnd, load: t.loadEventEnd, ...totals });
+    }, 0),
+  );
 
   // Navigation Timing records the page's load, not the current moment.
   const showTimings = () => {
@@ -551,8 +586,12 @@
       ["load", at(t.loadEventEnd)],
     );
     if (t.nextHopProtocol) rows.push(["protocol", t.nextHopProtocol]);
-    const size = t.transferSize;
-    if (size > 0) rows.push(["transferred", size < 1024 ? `${size} B` : `${Math.round(size / 1024)} KB`]);
+    if (t.transferSize > 0) rows.push(["transferred", `${sizeText(t.transferSize)} (the document)`]);
+    const totals = loadTotals(t);
+    if (totals) {
+      rows.push(["until load", `${totals.requests} request${totals.requests === 1 ? "" : "s"}, ${sizeText(totals.bytes)}${totals.partial ? "+" : ""}`]);
+      if (totals.partial) rows.push(["", "+: some responses from other sites don't report their size, or there were over 250"]);
+    }
     if (!split) rows.push(["", "no dns/connect/tls: reused connection, cache, or not reported by WebKit"]);
     const width = Math.max(...rows.map(([name]) => name.length));
     showPopup(title, rows.map(([name, value]) => [name.padEnd(width), value]));
@@ -566,6 +605,12 @@
       `headers · ${view.status} (Esc closes)`,
       view.headers.map(([name, value]) => [name.padEnd(width), value]),
     );
+  };
+
+  // Called by quill (in this world only) with the memory and CPU `gm` asked for.
+  window.quillShowUsage = (rows) => {
+    const width = Math.max(...rows.map(([name]) => name.length));
+    showPopup("memory and cpu (Esc closes)", rows.map(([name, value]) => [name.padEnd(width), value]));
   };
 
   // Called by quill (in this world only) with the server redirects `gr` asked for.

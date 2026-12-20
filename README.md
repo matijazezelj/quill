@@ -102,10 +102,12 @@ A key quill acts on never reaches the page: not its keydown, and not its keypres
 | `H` / `L` | Back / forward |
 | `r` | Reload |
 | `yy` | Copy the current URL |
-| `yp` | Copy the text of the last popup you opened on the page (`gh`, `gs`, `gr`, `gd`, `SPC v`, `?`); text over about 16 KB is cut, and the confirmation says so |
+| `yp` | Copy the text of the last popup you opened on the page (`gh`, `gs`, `gr`, `gd`, `gm`, `SPC v`, `?`); text over about 16 KB is cut, and the confirmation says so |
 | `gh` | Popup with the page's response headers (cookie values hidden); Esc closes it |
 | `gr` | Popup with the server redirects that led to the page, first URL to last; Esc closes it |
-| `gd` | Popup with the page's load timings: time until the request, first byte, download, dom ready, load, protocol and size |
+| `gd` | Popup with the page's load timings: time until the request, first byte, download, dom ready, load, protocol, the document's size, and how many requests and bytes the page took until its load event |
+| `gD` | Keep those timings in the tab strip, updated with every page you open, until `gD` again or quill quits (see [Timings and footprint](#timings-and-footprint)) |
+| `gm` | Popup with the memory and CPU of this tab, all tabs and quill itself |
 | `gs` | Popup with the page's TLS certificate chain: subjects, validity, the leaf's DNS names, whether WebKit trusted it, and whether all content came over https |
 | `f` / `F` | Hints: click / open link in a background tab |
 | `yf` | Hints: copy a link's URL |
@@ -120,6 +122,7 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 |---|---|
 | `SPC o` / `SPC O` | Open / tab open |
 | `SPC e` | Edit URL |
+| `SPC p` | New private tab, with the command line open (see [Private tabs](#private-tabs)) |
 | `SPC SPC` | Command palette: every action by name, with its keys (see [Lists](#lists)) |
 | `SPC a` | Switch tab: a list of the open tabs |
 | `SPC m` / `SPC M` / `SPC D` | Bookmark this page / open a bookmark / remove this page's bookmark (see [Bookmarks](#bookmarks)) |
@@ -143,6 +146,7 @@ Menu:
 | Key | Action |
 |---|---|
 | Cmd-T | Command line, new tab |
+| Cmd-Shift-N | New private tab (macOS; `SPC p` everywhere) |
 | Cmd-L | Command line prefilled with the current URL |
 | Cmd-W | Close tab (quits on the last one) |
 | Cmd-Q | Quit |
@@ -175,6 +179,24 @@ They are kept in `bookmarks.json` in the data folder, as a list of `{ "url", "ti
 `zi` / `zo` (Cmd-= / Cmd-- on macOS, Ctrl-= / Ctrl-- on Linux) zoom the page in steps from 50% to 300%, and `zz` (Cmd-0, Ctrl-0) goes back to 100%. The level belongs to the site, as content blocking does: every tab showing that site changes with it, and it's applied again whenever a page of the site loads. Sites that aren't at 100% are listed in `zoom.json` in the data folder.
 
 On macOS a trackpad pinch magnifies the part of the page under the pointer, and a two-finger double tap zooms to the block under it and back, as in Safari. That is a temporary close-up and isn't remembered: it's gone at the next page.
+
+## Private tabs
+
+`SPC p` opens a private tab: its tab is purple in the strip and the title says `[private]`. Private tabs keep their cookies, storage and cache in memory, apart from your normal tabs: you start signed out everywhere, and everything is gone when the last private tab closes. All private tabs open at the same time share that one session, so a login in one holds in the others.
+
+A private tab stays out of `history.db`, out of `session.json` (it isn't restored after a restart) and out of the closed tabs `X` reopens. Tabs it opens are private too: links with `target=_blank`, `F` hints and `O`. Its zoom changes apply to that tab only and aren't saved.
+
+What is still kept, because you asked for it: downloads, bookmarks you add with `SPC m`, and a site you turn content blocking off for with `SPC b` (it's written to `unblocked-sites.txt`). Completions in a private tab still read your history and bookmarks. Private tabs hide nothing from the sites you visit or your network; they only keep this machine from remembering.
+
+Links from other apps, the control socket's `open` and `X` always open normal tabs; `list_tabs` marks private ones with `"private": true`. On Linux each private session is an ephemeral WebKitGTK context.
+
+## Timings and footprint
+
+`gD` puts each page's load in the tab strip, for watching timings as you browse: `first byte 120 ms · dom 340 ms · load 513 ms · 34 requests, 1.2 MB`. Times count from the start of the navigation. The line belongs to the tab's current page, shows `loading…` until its load event, and stays as it is when a single-page app changes its URL without loading. While it's on, the strip shows with a single tab too.
+
+The requests and bytes are what the page fetched until its load event: the document and every resource that had arrived by then, as WebKit's resource timing reports them. A `+` after the size means it's a lower bound: responses from other sites that don't allow timing (no `Timing-Allow-Origin`) report no size, and WebKit keeps only the first 250 entries. What came from the cache counts as a request of no bytes.
+
+`gm` measures twice, half a second apart, and shows memory and how busy the processes were in between (100% is one core). On macOS that's this tab's web process, every tab's together, and quill itself; memory is the footprint Activity Monitor shows. WebKit's shared network and GPU processes aren't included, and the tab's process is found through a private WebKit call, so a row says `not known` if a macOS update takes it away. On Linux the rows are quill and all of WebKitGTK's processes together (resident memory), since it doesn't say which process serves which tab.
 
 ## Find in page
 

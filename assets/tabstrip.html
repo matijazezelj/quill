@@ -10,6 +10,8 @@
     color: #9a9a9a; font: 12px -apple-system, sans-serif; border-right: 1px solid #333;
   }
   .tab.active { background: #3a3a3a; color: #ffffff; }
+  .tab.private { color: #b9a3e6; }
+  .tab.private.active { background: #45386b; color: #ffffff; }
   .title {
     flex: 1; padding-left: 8px; line-height: 24px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -34,7 +36,7 @@
     status.textContent = statusText;
     tabs.replaceChildren(...list.map((t, i) => {
       const el = document.createElement("div");
-      el.className = t.active ? "tab active" : "tab";
+      el.className = `tab${t.active ? " active" : ""}${t.private ? " private" : ""}`;
       const title = document.createElement("span");
       title.className = "title";
       title.textContent = `${i + 1}: ${t.title}`;

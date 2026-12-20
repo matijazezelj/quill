@@ -539,6 +539,22 @@ pub fn guard_navigation(
     }
 }
 
+/// The process showing this view's page. WebKit has no public call for it:
+/// `_webProcessIdentifier` is private, so it's asked for only when it's there.
+pub fn web_process_id(web_view: &WKWebView) -> Option<u32> {
+    let sel = objc2::sel!(_webProcessIdentifier);
+    // SAFETY: a live web view on the main thread; the selector is checked
+    // first, takes nothing and returns a pid_t (0 while there's no process).
+    let pid: i32 = unsafe {
+        let responds: bool = msg_send![web_view, respondsToSelector: sel];
+        if !responds {
+            return None;
+        }
+        msg_send![web_view, _webProcessIdentifier]
+    };
+    u32::try_from(pid).ok().filter(|&pid| pid != 0)
+}
+
 /// Lets a trackpad pinch, or a two-finger double tap, magnify part of the page
 /// as in Safari. WebKit has it off unless asked.
 pub fn allow_pinch_zoom(web_view: &WKWebView) {
@@ -777,12 +793,24 @@ pub fn set_rule_lists(controller: &WKUserContentController, lists: &[RuleList]) 
     }
 }
 
-/// A configuration for one tab: the shared persistent data store, `script`
+/// Cookies, storage and cache that live in memory only: what private tabs
+/// share, gone when the last of them (and this) is dropped.
+pub struct PrivateStore(Retained<WKWebsiteDataStore>);
+
+pub fn private_store() -> PrivateStore {
+    let mtm = MainThreadMarker::new().expect("private store off the main thread");
+    // SAFETY: on the main thread (checked above).
+    PrivateStore(unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) })
+}
+
+/// A configuration for one tab: the persistent data store all tabs share, or
+/// `private` for a private tab, `script`
 /// injected at document start into the main frame of the isolated world, and
 /// `on_message` receiving what that script posts. Also returns the tab's
 /// content controller, which carries its rule lists.
 pub fn tab_configuration(
     data_store_id: [u8; 16],
+    private: Option<&PrivateStore>,
     script: &str,
     on_message: impl Fn(String) + 'static,
 ) -> (Retained<WKWebViewConfiguration>, ContentController) {
@@ -800,8 +828,12 @@ pub fn tab_configuration(
     // dataStoreForIdentifier requires. The controller retains the handler.
     unsafe {
         let config = WKWebViewConfiguration::new(mtm);
-        let store =
-            WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(data_store_id), mtm);
+        let store = match private {
+            Some(private) => private.0.clone(),
+            None => {
+                WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(data_store_id), mtm)
+            }
+        };
         config.setWebsiteDataStore(&store);
         // macOS lets any script open windows (here: foreground tabs) without a
         // click; with this off, window.open needs a user gesture.
