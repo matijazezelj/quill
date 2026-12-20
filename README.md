@@ -2,7 +2,7 @@
 
 A minimal, keyboard-driven browser for macOS (Apple Silicon) and Linux, built on wry/tao (WKWebView on macOS, WebKitGTK on Linux).
 
-[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.4.0](https://github.com/matijazezelj/quill/releases/tag/v0.4.0)
+[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.4.1](https://github.com/matijazezelj/quill/releases/tag/v0.4.1)
 
 On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap](https://github.com/matijazezelj/homebrew-tap) with
 
@@ -10,7 +10,7 @@ On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap]
 
 The cask and Mac ZIP both install the same Developer ID signed app, notarised by Apple. See the [release notes](https://github.com/matijazezelj/quill/releases/latest) for first-launch instructions.
 
-**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.4.0-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
+**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.4.1-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
 
 ## Build and run
 
@@ -33,14 +33,14 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
 ## Linux
 
-Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.4.0, run the matching command in the download folder.
+Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.4.1, run the matching command in the download folder.
 
 | Format | Install or run |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./quill_0.4.0-1_amd64.deb` |
-| Fedora | `sudo dnf install ./quill-0.4.0-1.x86_64.rpm` |
-| Arch | `sudo pacman -U ./quill-0.4.0-1-x86_64.pkg.tar.zst` |
-| AppImage | `chmod +x quill-0.4.0-x86_64.AppImage && ./quill-0.4.0-x86_64.AppImage` |
+| Ubuntu / Debian | `sudo apt install ./quill_0.4.1-1_amd64.deb` |
+| Fedora | `sudo dnf install ./quill-0.4.1-1.x86_64.rpm` |
+| Arch | `sudo pacman -U ./quill-0.4.1-1-x86_64.pkg.tar.zst` |
+| AppImage | `chmod +x quill-0.4.1-x86_64.AppImage && ./quill-0.4.1-x86_64.AppImage` |
 
 All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+) and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
 
@@ -73,7 +73,7 @@ Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `
 
 For a hotfix, Cargo version `X.Y.Z+N` maps to release `X.Y.Z.N`. Pushing the tag `v$(scripts/version.sh)` runs `.github/workflows/release.yml`: it builds the macOS ZIP and Linux packages in read-only jobs. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
-    gh attestation verify quill-0.4.0-macos-arm64.zip -R matijazezelj/quill
+    gh attestation verify quill-0.4.1-macos-arm64.zip -R matijazezelj/quill
 
 Starting with 0.3.2, a separate macOS job checks the build digest, signs Sparkle and quill with Developer ID, submits the app to Apple for notarisation and staples the ticket. Sparkle signs the final ZIP. A signing or notarisation failure blocks publication.
 
