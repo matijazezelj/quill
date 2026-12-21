@@ -258,7 +258,7 @@ The picker marks the current session **active**, other open sessions **live**, a
 
 Quitting keeps the sessions. Closing the last tab leaves an empty session when other sessions exist or a download is running. Otherwise it clears that session and quits. At launch quill loads the active page of the last session. Other sessions wait until you choose them, and their other tabs wait until selected. `quill <url>` opens an additional tab. Only URLs, titles, tab order and the active tab are restored. Save drafts before quitting. Form contents, terminal connections and back/forward history do not survive restart.
 
-On first launch the old `session.json` becomes the Default session. The original file stays untouched. quill atomically replaces `sessions.json` and keeps the previous validated snapshot in `sessions.json.bak`. If the main file is missing or corrupt, quill restores the backup. If neither copy can be decoded, startup stops to preserve the files. Invalid or disallowed URLs are skipped during restore.
+On first launch the old `session.json` becomes the Default session. The original file stays untouched. If its JSON is damaged, the Default session starts empty. quill atomically replaces `sessions.json` and keeps the previous validated snapshot in `sessions.json.bak`. If the main file is missing or corrupt, quill restores the backup. If neither copy can be decoded, startup stops to preserve the files. Invalid or disallowed URLs are skipped during restore.
 
 ## Downloads
 

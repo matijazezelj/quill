@@ -138,8 +138,13 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
 fn migrate(path: &Path) -> Result<Sessions, String> {
     let mut first = NamedSession::new("Default".into(), "#80b5ff".into());
     if let Some(bytes) = read(path)? {
-        first.session =
-            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        first.session = serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            eprintln!(
+                "quill: invalid legacy session {}: {e}, starting empty",
+                path.display()
+            );
+            Session::default()
+        });
         // A private tab after the last normal one used to save a past-end index.
         let last = first.session.tabs.len().saturating_sub(1);
         first.session.active = first.session.active.min(last);
@@ -179,6 +184,19 @@ mod tests {
         let path = std::env::temp_dir().join(format!("quill-session-test-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn damaged_legacy_file_stays_intact_and_starts_empty() {
+        for bytes in ["", "not JSON"] {
+            let dir = test_dir();
+            let path = dir.join("session.json");
+            fs::write(&path, bytes).unwrap();
+            let store = Store::open(&dir).unwrap();
+            assert!(store.data.active().session.tabs.is_empty());
+            assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
