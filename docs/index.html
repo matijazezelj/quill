@@ -104,7 +104,7 @@ footer{color:var(--soft);font-size:14px}
       <div class="logo" aria-hidden="true">q</div>
       <h1>quill: a browser you drive from the keyboard</h1>
       <p>A small browser for macOS and Linux, built in Rust on WebKit. Follow links with Vim-style keys, press Space for commands and block ads and trackers on both platforms.</p>
-      <div class="tags"><a class="gh" href="#install">Get quill 0.4.1</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
+      <div class="tags"><a class="gh" href="#install">Get quill 0.5.0</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
     </div>
     <div>
       <div class="win" role="img" aria-label="Mock-up of the quill window showing link hints on a page and the Space leader popup">
@@ -251,13 +251,13 @@ footer{color:var(--soft);font-size:14px}
 
 <section class="band alt" id="install">
   <div class="wrap">
-    <h2>Download quill 0.4.1 or build from source</h2>
+    <h2>Download quill 0.5.0 or build from source</h2>
     <div class="grid">
       <div>
         <h3>macOS 15+ · Apple Silicon</h3>
         <p>Install with <a href="https://github.com/matijazezelj/homebrew-tap">Homebrew</a></p>
         <pre><code>brew install --cask matijazezelj/tap/quill</code></pre>
-        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.4.1/quill-0.4.1-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.4.1">release notes</a> for verification and first launch.</p>
+        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.5.0/quill-0.5.0-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.5.0">release notes</a> for verification and first launch.</p>
         <p>Upgrading from 0.3.0 or earlier? Quit quill and replace the app manually. From 0.3.1, the release app checks for updates automatically. Click <strong>Update</strong> in the title bar to download, then <strong>Relaunch</strong> when you’re ready.</p>
         <p>The build script installs the app in <code>~/Applications</code>. You’ll need Rust installed.</p>
         <pre><code>git clone https://github.com/matijazezelj/quill.git
@@ -267,7 +267,7 @@ scripts/bundle.sh install</code></pre>
       </div>
       <div id="linux">
         <h3>Linux · WebKitGTK</h3>
-        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.4.1">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
+        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.5.0">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
         <p>Build from source with Rust, Bash, curl, Python 3 and the development packages for WebKitGTK 2.40+ (4.1 API), GTK 3 and GLib 2.70+.</p>
         <p>These commands install the libraries and build quill on Ubuntu 24.04.</p>
         <pre><code>sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev
@@ -305,8 +305,8 @@ scripts/install-linux.sh</code></pre>
   const fill = (id, list) => document.getElementById(id).innerHTML = list.map(card).join('');
 
   fill('features', [
-    ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Keyword engines from config.json: gh tokio searches GitHub','Completes from open tabs, bookmarks and history, ranked by how often and recently you visited','A quickmark\'s name opens its page','Cmd-L / go prefill the current URL for editing']],
-    ['Command palette', ['SPC SPC lists every action with its keys','Type a few letters to filter: clt finds close tab','The palette, the key popups and the keys come from one list, so they can\'t disagree']],
+    ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Edit Config opens config.toml for custom search engines. Restart quill after saving','Completes from open tabs, bookmarks and history, ranked by how often and recently you visited','A quickmark\'s name opens its page','Cmd-L / go prefill the current URL for editing']],
+    ['Command palette', ['SPC SPC lists every action with its keys','Type a few letters to filter: clt finds close tab','Cmd-comma on macOS or Ctrl-comma on Linux opens your settings']],
     ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM and same-origin iframes; F opens in a background tab, yf copies the link']],
     ['Tabs', ['Click a tab or use J/K to switch. Click × to close a tab without switching to it','SPC a lists the open tabs; type part of a title or URL and press Enter','SPC 1–9 jumps to a tab, SPC z back to the one you were on','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs','Tab URLs follow single-page apps (pushState, #fragments)']],
     ['Bookmarks', ['SPC m bookmarks the page; a short name makes it a quickmark you can type in the command line','SPC M lists them, Ctrl-D deletes the selected one','Kept in a plain bookmarks.json you can edit']],
@@ -315,7 +315,7 @@ scripts/install-linux.sh</code></pre>
     ['Private tabs', ['SPC p opens one: cookies, storage and cache in memory only','Signed out of everything, and gone when the last private tab closes','No history, no session entry, not among the closed tabs','Links and tabs opened from a private tab stay private']],
     ['Find in page', ['/ highlights every match as you type, with a 3/17 count','Enter keeps them; n and N step through, wrapping around','Lowercase ignores case, a capital makes it exact','The query is typed in quill\'s own command line, not the page']],
     ['Inspect a page', ['g h response headers (cookie names only, not values)','g r the redirect chain that led to the page','g d DNS, connect, TLS and response timings','g s the TLS certificate chain and whether all content is https','g D keeps load timings in the tab strip, page after page','g m memory and CPU of this tab, all tabs and quill','y p copies whatever popup you last opened']],
-    ['Session', ['Tabs saved after every change, so a crash loses nothing','Restored on launch; background tabs load only when you visit them','Closing the last tab clears it, Cmd-Q keeps it']],
+    ['Sessions', ['SPC s n creates a named session, SPC s s switches sessions and SPC s l goes back','SPC s r renames the session and SPC s c sets its color','Switching keeps pages live. After a restart, other sessions load when selected','Private tabs stay out of saved sessions']],
     ['History', ['Every committed page with its title, in local SQLite','Searchable from Raycast or the socket','Nothing else is recorded']],
     ['Downloads', ['Saves to your downloads folder without overwriting files','macOS marks files for Gatekeeper checks','Progress and result in the tab strip','Keep going after their tab is closed','On Linux, page-generated files need a download attribute']]
   ]);
