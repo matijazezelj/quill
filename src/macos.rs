@@ -577,6 +577,13 @@ pub fn run_in_quill_world(web_view: &WKWebView, js: &str) {
     }
 }
 
+/// A closed tab's view can outlive its removal from the window. Don't let
+/// the page restart playback while WebKit still holds it.
+pub fn suspend_media(web_view: &WKWebView) {
+    // SAFETY: the tab still owns this view on the main thread.
+    unsafe { web_view.setAllMediaPlaybackSuspended_completionHandler(true, None) }
+}
+
 /// Seconds from CFAbsoluteTime's epoch (2001-01-01) back to 1970-01-01.
 const CF_EPOCH: f64 = 978_307_200.0;
 

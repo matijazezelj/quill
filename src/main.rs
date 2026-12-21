@@ -1170,6 +1170,8 @@ impl Browser {
     /// Returns false when the last tab was closed.
     fn close_tab(&mut self, index: usize) -> bool {
         let tab = self.current.tabs.remove(index);
+        #[cfg(target_os = "macos")]
+        macos::suspend_media(&tab.webview.webview());
         // A tab whose first load hasn't started (a lazy restored one) still shows about:blank.
         let url = match tab.pending_url {
             Some(url) => url,
