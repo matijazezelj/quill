@@ -85,7 +85,7 @@ Run **release** manually on `master` to test Apple signing, notarisation and Gat
 
 ## Data
 
-- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `session.json`, `bookmarks.json`, `zoom.json`, `ctl.sock` and your optional `config.json` (see [Search](#search)).
+- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `sessions.json`, `sessions.json.bak`, `bookmarks.json`, `zoom.json`, `ctl.sock` and your optional `config.json` (see [Search](#search)).
 - Cookies, localStorage etc. live in a fixed-UUID WebKit data store that WebKit manages under `~/Library/WebKit/`. macOS doesn't let a WKWebView keep them in a custom folder.
 
 ## Keybindings
@@ -129,6 +129,7 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 | `SPC p` | New private tab, with the command line open (see [Private tabs](#private-tabs)) |
 | `SPC SPC` | Command palette: every action by name, with its keys (see [Lists](#lists)) |
 | `SPC a` | Switch tab: a list of the open tabs |
+| `SPC s` | [Sessions](#session) menu. Follow with `s` to switch, `n` to create, `l` for the previous session, `r` to rename or `c` to change colour |
 | `SPC m` / `SPC M` / `SPC D` | Bookmark this page / open a bookmark / remove this page's bookmark (see [Bookmarks](#bookmarks)) |
 | `SPC B` | Open this page in another browser |
 | `SPC t` / `SPC T` | Next / previous tab |
@@ -152,7 +153,7 @@ Menu:
 | Cmd-T | Command line, new tab |
 | Cmd-Shift-N | New private tab (macOS; `SPC p` everywhere) |
 | Cmd-L | Command line prefilled with the current URL |
-| Cmd-W | Close tab (quits on the last one) |
+| Cmd-W | Close tab (see [Session](#session)) |
 | Cmd-Q | Quit |
 | Cmd-C / V / X / A, Cmd-Z | Edit |
 | Cmd-= / Cmd-- / Cmd-0 | Zoom in / out / actual size |
@@ -194,7 +195,7 @@ On macOS a trackpad pinch magnifies the part of the page under the pointer, and 
 
 ![A purple private Rust tab next to a normal tab with load timings pinned](docs/screenshots/strip.png)
 
-A private tab stays out of `history.db`, out of `session.json` (it isn't restored after a restart) and out of the closed tabs `X` reopens. Tabs it opens are private too: links with `target=_blank`, `F` hints and `O`. Its zoom changes apply to that tab only and aren't saved.
+A private tab stays out of `history.db`, out of both session files (it isn't restored after a restart) and out of the closed tabs `X` reopens. Tabs it opens are private too: links with `target=_blank`, `F` hints and `O`. Its zoom changes apply to that tab only and aren't saved.
 
 What is still kept, because you asked for it: downloads, bookmarks you add with `SPC m`, and a site you turn content blocking off for with `SPC b` (it's written to `unblocked-sites.txt`). Completions in a private tab still read your history and bookmarks. Private tabs hide nothing from the sites you visit or your network; they only keep this machine from remembering.
 
@@ -251,7 +252,13 @@ Engines are set in `~/Library/Application Support/quill/config.json`, read once 
 
 Click a tab’s title to switch to it or its **×** to close it. Closing a background tab keeps the current tab active. Press `X` to reopen the last closed tab.
 
-Open tabs (URL and title) and the active tab are saved to `session.json` after every change, so a crash loses nothing, and restored on launch. The URL follows the page, also when a single-page app changes it without loading (`history.pushState`, `#fragment`); the tab strip and `list_tabs` show the same. A saved URL that is no longer allowed or can't be parsed is dropped. Only the active tab loads at startup; the others load when you first switch to them. Closing the last tab clears the session; Cmd-Q keeps it. `quill <url>` restores the session and opens the URL in a new tab. Per-tab back/forward history is not restored.
+Press `SPC s n` and enter a name to start an empty session. Use `SPC s s` to filter sessions by name and Enter to switch. `SPC s l` toggles between the two most recent sessions, even after a restart. Rename the current session with `SPC s r` or change its colour with `SPC s c` (for example, `#64d6ac`). Names are unique regardless of case. The session name appears briefly when you switch, in the window title and beside the tabs when the strip is visible. A single tab keeps the full window.
+
+The picker marks the current session **active**, other open sessions **live**, and sessions on disk **saved**. Switching keeps live pages in memory, including unfinished forms. Downloads continue and hidden pages can still use memory and CPU. WebKit or a site can still suspend a page or disconnect a terminal. Sessions share logins, history, bookmarks and settings. Private tabs stay live across switches but are excluded from saved tabs and picker counts. The tab switcher, closed tabs and control socket tab commands apply to the current session.
+
+Quitting keeps the sessions. Closing the last tab leaves an empty session when other sessions exist or a download is running. Otherwise it clears that session and quits. At launch quill loads the active page of the last session. Other sessions wait until you choose them, and their other tabs wait until selected. `quill <url>` opens an additional tab. Only URLs, titles, tab order and the active tab are restored. Save drafts before quitting. Form contents, terminal connections and back/forward history do not survive restart.
+
+On first launch the old `session.json` becomes the Default session. The original file stays untouched. quill atomically replaces `sessions.json` and keeps the previous validated snapshot in `sessions.json.bak`. If the main file is missing or corrupt, quill restores the backup. If neither copy can be decoded, startup stops to preserve the files. Invalid or disallowed URLs are skipped during restore.
 
 ## Downloads
 
@@ -287,7 +294,7 @@ Newline-delimited JSON: one request per line, one response per line. Every reque
 | `open` | `url`, `new_tab` (default false) | `{id}` of the tab. Same URL/search rule as the command line |
 | `list_tabs` | | `[{id, title, url, active}]` |
 | `focus_tab` | `tab` | `null`; also brings quill to the front |
-| `close_tab` | `tab` | `null`; closing the last tab quits |
+| `close_tab` | `tab` | `null`; see [Session](#session) for last-tab behaviour |
 | `back` / `forward` / `reload` | | `null`; act on the active tab |
 | `history_search` | `query` (default ""), `limit` (default 20, max 500) | `[{url, title, visited_at}]`, newest first, one per URL |
 

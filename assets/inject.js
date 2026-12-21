@@ -23,6 +23,11 @@
     private_tab: { cmd: "open_private" },
     palette: { cmd: "open_palette" },
     tabs: { cmd: "open_tabs" },
+    sessions: { cmd: "sessions" },
+    session_new: { cmd: "session_new" },
+    session_last: { cmd: "session_last" },
+    session_rename: { cmd: "session_rename" },
+    session_color: { cmd: "session_color" },
     next_tab: { cmd: "next_tab" },
     prev_tab: { cmd: "prev_tab" },
     last_tab: { cmd: "last_tab" },
@@ -431,7 +436,10 @@
     popup = null;
   };
 
-  const seqName = (keys) => (keys.startsWith(" ") ? `SPC ${keyName(keys.slice(1))}` : keys);
+  const seqName = (keys) => {
+    if (!keys.startsWith(" ")) return keys;
+    return keys.length === 3 ? `SPC ${keys[1]} ${keys[2]}` : `SPC ${keyName(keys.slice(1))}`;
+  };
 
   // Text of the last popup `yp` can copy. Key-prefix popups don't count: the
   // `y` of `yp` itself would show one.
@@ -502,11 +510,13 @@
     const rows = new Map();
     for (const [k, [desc]] of Object.entries(bindings)) {
       if (k.length > prefix.length && k.startsWith(prefix)) {
-        rows.set(keyName(numbered(k.slice(prefix.length, prefix.length + 1))), desc);
+        const key = k[prefix.length];
+        rows.set(keyName(numbered(key)), prefix + key === " s" ? "sessions" : desc);
       }
     }
     const width = Math.max(...[...rows.keys()].map((k) => k.length));
-    showPopup(keyName(prefix), [...rows].map(([k, desc]) => [k.padEnd(width), desc]), { prefix: true });
+    showPopup(prefix === " s" ? "SPC s · sessions" : keyName(prefix),
+      [...rows].map(([k, desc]) => [k.padEnd(width), desc]), { prefix: true });
   };
 
   // Every binding once per action, its keys side by side ("o, SPC o").
@@ -823,7 +833,7 @@
     }
     // The popup stays open until the next key; the leader shows it at once.
     pending = seq;
-    if (seq === " ") showPrefix(seq);
+    if (seq.startsWith(" ")) showPrefix(seq);
     else timer = setTimeout(() => showPrefix(seq), POPUP_DELAY_MS);
   }
 

@@ -5,6 +5,16 @@
 <style>
   html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; cursor: default; user-select: none; }
   #tabs { display: flex; height: 100%; }
+  #session {
+    flex: none; max-width: 20%; padding: 0 8px; border-right: 1px solid #333;
+    color: #ddd; font: 12px/24px -apple-system, sans-serif;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #session::before {
+    content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px;
+    background: var(--color); border: 1px solid #ffffff55; border-radius: 50%;
+  }
+  #session:not([hidden]) ~ #status { max-width: calc(80% - 15em); overflow: hidden; text-overflow: ellipsis; }
   .tab {
     display: flex; flex: 1 1 0; min-width: 0; overflow: hidden;
     color: #9a9a9a; font: 12px -apple-system, sans-serif; border-right: 1px solid #333;
@@ -27,12 +37,16 @@
 </style>
 </head>
 <body>
-<div id="tabs"><div id="list" style="display:flex;flex:1;min-width:0"></div><div id="status"></div></div>
+<div id="tabs"><div id="session" hidden></div><div id="list" style="display:flex;flex:1;min-width:0"></div><div id="status"></div></div>
 <script>
   const tabs = document.getElementById("list");
+  const badge = document.getElementById("session");
   const status = document.getElementById("status");
   const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
-  window.render = (list, statusText) => {
+  window.render = (list, statusText, session) => {
+    badge.hidden = !session;
+    badge.textContent = session?.name || "";
+    badge.style.setProperty("--color", session?.color || "");
     status.textContent = statusText;
     tabs.replaceChildren(...list.map((t, i) => {
       const el = document.createElement("div");

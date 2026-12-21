@@ -1,70 +1,251 @@
-use std::path::Path;
+use std::collections::HashSet;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+pub use uuid::Uuid;
 
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct SavedTab {
     pub url: String,
     pub title: String,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Session {
     pub active: usize,
     pub tabs: Vec<SavedTab>,
 }
 
-/// A missing or unreadable session is an empty one; a broken file is logged.
-pub fn load(path: &Path) -> Session {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Session::default();
-    };
-    serde_json::from_str(&text).unwrap_or_else(|e| {
-        eprintln!("quill: ignoring unreadable session {}: {e}", path.display());
-        Session::default()
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct NamedSession {
+    pub id: Uuid,
+    pub name: String,
+    pub color: String,
+    pub session: Session,
+}
+
+impl NamedSession {
+    pub fn new(name: String, color: String) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name,
+            color,
+            session: Session::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Sessions {
+    pub active: Uuid,
+    pub previous: Option<Uuid>,
+    pub sessions: Vec<NamedSession>,
+}
+
+impl Sessions {
+    pub fn active(&self) -> &NamedSession {
+        self.sessions.iter().find(|s| s.id == self.active).unwrap()
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        for entry in &self.sessions {
+            if entry.id.is_nil() || !ids.insert(entry.id) {
+                return Err("invalid or duplicate session ID".into());
+            }
+            if entry.name.is_empty()
+                || entry.name != entry.name.trim()
+                || entry.name.chars().any(char::is_control)
+                || !names.insert(entry.name.to_lowercase())
+            {
+                return Err("invalid or duplicate session name".into());
+            }
+            if !entry
+                .color
+                .strip_prefix('#')
+                .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err("expected a session color like #80b5ff".into());
+            }
+            if entry.session.active >= entry.session.tabs.len().max(1) {
+                return Err("invalid active tab".into());
+            }
+        }
+        if !ids.contains(&self.active)
+            || self
+                .previous
+                .is_some_and(|id| id == self.active || !ids.contains(&id))
+        {
+            return Err("invalid active or previous session".into());
+        }
+        Ok(())
+    }
+}
+
+pub struct Store {
+    path: PathBuf,
+    pub data: Sessions,
+}
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let path = dir.join("sessions.json");
+        let backup = path.with_extension("json.bak");
+        let problem = match read(&path)?.map(|bytes| decode(&path, &bytes)) {
+            Some(Ok(data)) => return Ok(Self { path, data }),
+            Some(Err(error)) => Some(error),
+            None => None,
+        };
+        let data = if let Some(bytes) = read(&backup)? {
+            let data = decode(&backup, &bytes)?;
+            eprintln!("quill: recovering {} from backup", path.display());
+            data
+        } else if let Some(error) = problem {
+            return Err(error);
+        } else {
+            let data = migrate(&dir.join("session.json"))?;
+            write(&backup, &data)?;
+            data
+        };
+        write(&path, &data)?;
+        Ok(Self { path, data })
+    }
+
+    pub fn save(&mut self, data: Sessions) -> Result<(), String> {
+        if data == self.data {
+            return Ok(());
+        }
+        data.validate()?;
+        // Never rotate a possibly corrupted file over the last validated snapshot.
+        write(&self.path.with_extension("json.bak"), &self.data)?;
+        write(&self.path, &data)?;
+        self.data = data;
+        Ok(())
+    }
+}
+
+fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn migrate(path: &Path) -> Result<Sessions, String> {
+    let mut first = NamedSession::new("Default".into(), "#80b5ff".into());
+    if let Some(bytes) = read(path)? {
+        first.session =
+            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        // A private tab after the last normal one used to save a past-end index.
+        let last = first.session.tabs.len().saturating_sub(1);
+        first.session.active = first.session.active.min(last);
+    }
+    Ok(Sessions {
+        active: first.id,
+        previous: None,
+        sessions: vec![first],
     })
 }
 
-/// Written to a temporary file and renamed, so a crash never leaves half a session.
-pub fn save(path: &Path, session: &Session) {
-    let tmp = path.with_extension("json.tmp");
-    let result = serde_json::to_vec(session)
-        .map_err(std::io::Error::other)
-        .and_then(|bytes| std::fs::write(&tmp, bytes))
-        .and_then(|()| std::fs::rename(&tmp, path));
-    if let Err(e) = result {
-        eprintln!("quill: cannot save session {}: {e}", path.display());
-    }
+fn decode(path: &Path, bytes: &[u8]) -> Result<Sessions, String> {
+    let data: Sessions =
+        serde_json::from_slice(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    data.validate()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(data)
+}
+
+fn write(path: &Path, data: &Sessions) -> Result<(), String> {
+    let tmp = path.with_added_extension("tmp");
+    let bytes = serde_json::to_vec(data).map_err(|e| e.to_string())?;
+    fs::File::create(&tmp)
+        .and_then(|mut file| {
+            file.write_all(&bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, path))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn round_trip_and_missing_or_broken_file() {
-        let dir = std::env::temp_dir().join(format!("quill-session-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("session.json");
+    fn test_dir() -> PathBuf {
+        let path = std::env::temp_dir().join(format!("quill-session-test-{}", Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        path
+    }
 
-        assert_eq!(load(&path), Session::default());
-        let session = Session {
-            active: 1,
-            tabs: vec![
-                SavedTab {
-                    url: "https://example.com/".into(),
-                    title: "Example".into(),
-                },
-                SavedTab {
-                    url: "https://news.ycombinator.com/".into(),
-                    title: "HN".into(),
-                },
-            ],
-        };
-        save(&path, &session);
-        assert_eq!(load(&path), session);
-        std::fs::write(&path, "{not json").unwrap();
-        assert_eq!(load(&path), Session::default());
-        std::fs::remove_dir_all(&dir).unwrap();
+    #[test]
+    fn migrates_once_and_preserves_sessions_across_restarts() {
+        let dir = test_dir();
+        let legacy = dir.join("session.json");
+        fs::write(
+            &legacy,
+            r#"{"active":1,"tabs":[{"title":"Example","url":"https://example.com/"}]}"#,
+        )
+        .unwrap();
+        let mut store = Store::open(&dir).unwrap();
+        assert_eq!(store.data.active().session.active, 0);
+        assert_eq!(store.data.active().session.tabs[0].title, "Example");
+        let mut next = store.data.clone();
+        let work = NamedSession::new("Work".into(), "#2DA60A".into());
+        next.previous = Some(next.active);
+        next.active = work.id;
+        next.sessions.push(work);
+        store.save(next.clone()).unwrap();
+        fs::write(&legacy, "ignored").unwrap();
+        assert_eq!(Store::open(&dir).unwrap().data, next);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recovers_corrupt_or_missing_primary_from_last_good_save() {
+        let dir = test_dir();
+        let mut store = Store::open(&dir).unwrap();
+        let mut good = store.data.clone();
+        good.sessions[0].name = "Research".into();
+        store.save(good.clone()).unwrap();
+        let mut next = good.clone();
+        next.sessions[0].name = "Reading".into();
+        store.save(next.clone()).unwrap();
+        store.save(next.clone()).unwrap();
+        next.active = Uuid::new_v4();
+        fs::write(&store.path, serde_json::to_vec(&next).unwrap()).unwrap();
+        assert_eq!(Store::open(&dir).unwrap().data, good);
+        fs::remove_file(&store.path).unwrap();
+        assert_eq!(Store::open(&dir).unwrap().data, good);
+        fs::write(&store.path, "{").unwrap();
+        assert_eq!(Store::open(&dir).unwrap().data, good);
+        fs::write(&store.path, "{").unwrap();
+        fs::write(dir.join("sessions.json.bak"), "broken").unwrap();
+        assert!(Store::open(&dir).is_err());
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), "{");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_or_failed_save_keeps_previous_state() {
+        let dir = test_dir();
+        let mut store = Store::open(&dir).unwrap();
+        let original = store.data.clone();
+        let mut next = original.clone();
+        next.sessions.push(next.active().clone());
+        next.sessions[1].name = "Work".into();
+        assert!(store.save(next.clone()).is_err());
+        next.sessions[1].id = Uuid::new_v4();
+        next.sessions[1].name = "default".into();
+        assert!(store.save(next.clone()).is_err());
+        next.sessions[1].name = "Work".into();
+        fs::create_dir(dir.join("sessions.json.tmp")).unwrap();
+        assert!(store.save(next).is_err());
+        assert_eq!(store.data, original);
+        assert_eq!(Store::open(&dir).unwrap().data, original);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

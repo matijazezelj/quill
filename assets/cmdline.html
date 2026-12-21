@@ -10,6 +10,7 @@
   .row.sel { background: #2f4f7a; color: #fff; }
   .row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kind { flex: none; width: 5ch; color: #d7b45a; }
+  .swatch { flex: none; width: 8px; height: 8px; border: 1px solid #ffffff55; border-radius: 50%; }
   .pick .url { flex: 0 1 auto; margin-left: auto; }
   .title { flex: 1 1 45%; min-width: 0; }
   .url { flex: 1 1 55%; min-width: 0; color: #7fb4ff; }
@@ -59,7 +60,9 @@
     list.replaceChildren(...items.map((item, i) => {
       const row = document.createElement("div");
       row.className = i === sel ? "row sel" : "row";
-      row.append(cell("kind", item.kind), cell("title", item.title || item.url), cell("url", item.url));
+      const kind = item.color ? cell("swatch", "") : cell("kind", item.kind);
+      if (item.color) kind.style.backgroundColor = item.color;
+      row.append(kind, cell("title", item.title || item.url), cell("url", item.url));
       row.addEventListener("mousedown", (e) => { e.preventDefault(); choose(i); });
       return row;
     }));
