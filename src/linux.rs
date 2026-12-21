@@ -95,6 +95,7 @@ pub fn shortcuts(window: &tao::window::Window, on_key: impl Fn(&'static str) + '
             return glib::Propagation::Proceed;
         }
         let id = match key.keyval().to_unicode().map(|c| c.to_ascii_lowercase()) {
+            Some(',') => "edit_config",
             Some('t') => "new_tab",
             Some('l') => "open_location",
             Some('w') => "close_tab",

@@ -107,8 +107,30 @@ def check(binary, home, url):
         x("type", text)
         keys("Escape")
 
+    # Capture the filename handed to the desktop editor without opening a GUI.
+    config = profile / "config.toml"
+    edited = home / "edited"
+    editor = home / "editor"
+    editor.write_text('#!/bin/sh\nprintf "%s" "$1" > "$HOME/edited"\n')
+    editor.chmod(0o700)
+    apps = home / "data/applications"
+    apps.mkdir(parents=True)
+    (apps / "editor.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Editor\nExec={editor} %f\nMimeType=text/plain;\n"
+    )
+    (home / "config").mkdir()
+    (home / "config/mimeapps.list").write_text("[Default Applications]\ntext/plain=editor.desktop;\n")
+
     with launch(url + "/normal") as window:
         wait_for(lambda: active()["title"] == "/normal-1")
+        assert config.read_bytes() == (Path(__file__).resolve().parents[1] / "config.toml").read_bytes()
+        keys("ctrl+comma")
+        wait_for(lambda: edited.exists() and edited.read_text() == str(config))
+        edited.unlink()
+        keys("space", "space")
+        enter("edit config")
+        wait_for(lambda: edited.exists() and edited.read_text() == str(config))
+        config.write_text(f'[search.engines]\nlocal = "{url}/search?q={{}}"\n')
         edit(window, "unsaved")
         wait_for(lambda: active()["title"] == "draft=unsaved")
         keys("space", "s", "n")
@@ -148,6 +170,8 @@ def check(binary, home, url):
         assert Page.loads["/normal"] == Page.loads["/incognito"] == 1
         keys("space", "s", "l")
         wait_for(lambda: active()["title"] == "/normal-2")
+        control("open", url="local two words")
+        wait_for(lambda: active()["title"] == "/search?q=two%20words-1")
 
 
 if __name__ == "__main__":

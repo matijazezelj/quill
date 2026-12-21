@@ -57,7 +57,7 @@ The native packages and source installer add a launcher. Its entry (`quill.deskt
 Everything in this README applies, with these differences:
 
 - Data is in `~/.local/share/quill/` (or `$XDG_DATA_HOME/quill/`): the same files as on macOS, plus `webkit/` with cookies, site data and cache. Compiled block lists are in `~/.cache/quill/content-filters/`.
-- There is no menu bar. Its shortcuts are Ctrl-T (new tab), Ctrl-L (open location), Ctrl-W (close tab) and Ctrl-Q (quit, keeping the session).
+- There is no menu bar. Its shortcuts are Ctrl-, (edit config), Ctrl-T (new tab), Ctrl-L (open location), Ctrl-W (close tab) and Ctrl-Q (quit, keeping the session).
 - Downloads go to the XDG downloads folder (or `~/Downloads` when unset) and aren't marked: there is no Gatekeeper to check them.
 - The Raycast extension and Sparkle updates are macOS only.
 - The WebKit code is `src/linux.rs`. WebKitGTK doesn't say which frame a navigation is for, so the table under [Security](#security) is applied in two steps: every navigation must pass the subframe column when it's requested, and the main frame's must also pass its own column when its load starts, is redirected and gets its response.
@@ -85,7 +85,7 @@ Run **release** manually on `master` to test Apple signing, notarisation and Gat
 
 ## Data
 
-- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `sessions.json`, `sessions.json.bak`, `bookmarks.json`, `zoom.json`, `ctl.sock` and your optional `config.json` (see [Search](#search)).
+- `~/Library/Application Support/quill/` (mode `0700`): `history.db`, `sessions.json`, `sessions.json.bak`, `bookmarks.json`, `zoom.json`, `ctl.sock` and `config.toml` (see [Search](#search)).
 - Cookies, localStorage etc. live in a fixed-UUID WebKit data store that WebKit manages under `~/Library/WebKit/`. macOS doesn't let a WKWebView keep them in a custom folder.
 
 ## Keybindings
@@ -150,6 +150,7 @@ Menu:
 
 | Key | Action |
 |---|---|
+| Cmd-, | Edit Config (Ctrl-, on Linux) |
 | Cmd-T | Command line, new tab |
 | Cmd-Shift-N | New private tab (macOS; `SPC p` everywhere) |
 | Cmd-L | Command line prefilled with the current URL |
@@ -169,7 +170,7 @@ Links with `target=_blank` and `window.open()` open in a new tab. A page can onl
 
 `SPC SPC`, `SPC a`, `SPC M` and `SPC B` open a list above the command line. Typing filters it: every word has to match, but loosely, so `gh` finds "GitHub" and `clt` finds "close tab"; the best match comes first and is selected. Tab / Shift-Tab, the arrows or Ctrl-N / Ctrl-P move, Enter chooses, Esc closes.
 
-- `SPC SPC`, the command palette, lists every action with its keys and runs the one you choose. The list is `assets/actions.json`, which the keys and the `?` popup are built from too, so the three can't disagree.
+- `SPC SPC`, the command palette, lists every action with its keys and runs the one you choose. The palette includes Edit Config alongside the page actions in `assets/actions.json`.
   ![Command palette showing actions and their shortcuts](docs/screenshots/commands.png)
 
 - `SPC a` lists the open tabs by title and URL and switches to the one you choose.
@@ -231,22 +232,23 @@ The command line, the control socket's `open` (and so Raycast's Open URL) and `q
 2. Otherwise a URL with a scheme, or a single word that is `host.tld[/...]`, `localhost[:port]` or an IPv4 address, is opened (`https://` added when there's no scheme). Only http(s) and `about:blank` are allowed; `file:`, `javascript://` etc. are refused, and `javascript:alert(1)` (no `//`) is searched as text. A URL macOS can't parse (`https://a b.com/`, `https://example.com:badport`) is refused too.
 3. Anything else is searched with the default engine, DuckDuckGo unless configured.
 
-Engines are set in `~/Library/Application Support/quill/config.json`, read once at startup (restart quill after editing it):
+Choose **Edit Config** from the command palette (`SPC SPC`), press `Cmd-,` on macOS or `Ctrl-,` on Linux. Save the file in your text editor and restart quill to apply the changes.
 
-```json
-{
-  "search": {
-    "default": "https://duckduckgo.com/?q={}",
-    "engines": {
-      "g": "https://www.google.com/search?q={}",
-      "gh": "https://github.com/search?q={}&type=code",
-      "w": "https://en.wikipedia.org/w/index.php?search={}"
-    }
-  }
-}
+On first launch quill creates [config.toml](config.toml) in its data folder. On macOS this is `~/Library/Application Support/quill/config.toml`. On Linux it is `$XDG_DATA_HOME/quill/config.toml` (normally `~/.local/share/quill/config.toml`). If you already have a valid `config.json`, quill imports your search settings when creating the TOML file and leaves the JSON file untouched.
+
+The default file has commented examples. Remove the leading `#` to enable a keyword or add your own.
+
+```toml
+[search]
+default = "https://duckduckgo.com/?q={}"
+
+[search.engines]
+g = "https://www.google.com/search?q={}"
+gh = "https://github.com/search?q={}&type=code"
+w = "https://en.wikipedia.org/w/index.php?search={}"
 ```
 
-`{}` is replaced by the percent-encoded query. A template must contain exactly one `{}` and start with `http://` or `https://`; keys must be one word. Invalid entries are dropped with a warning on stderr (an invalid `default` falls back to DuckDuckGo). A missing file means the defaults; a file that isn't valid JSON, or has the wrong shape (e.g. `"engines": []`), is reported on stderr and the defaults are used for everything.
+`{}` is replaced by the percent-encoded query. A template must contain exactly one `{}` and start with `http://` or `https://`; keys must be one word. Invalid entries are dropped with a warning on stderr (an invalid `default` falls back to DuckDuckGo). Invalid TOML or a malformed settings table produces a warning on stderr. Quill uses the defaults and leaves the file alone.
 
 ## Session
 

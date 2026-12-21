@@ -207,6 +207,7 @@ struct Pick {
 }
 
 enum PickAction {
+    EditConfig,
     /// An action of inject.js, by its id in actions.json.
     Run(String),
     Tab(u64),
@@ -389,11 +390,15 @@ fn arg_url(search: &config::Search) -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn build_menu() -> Menu {
+    let item = |id: &str, text: &str, accel: &str| {
+        MenuItem::with_id(id, text, true, Some(accel.parse().unwrap()))
+    };
     let app = Submenu::with_items(
         APP_NAME,
         true,
         &[
             &PredefinedMenuItem::about(None, None),
+            &item("edit_config", "Edit Config…", "CmdOrCtrl+Comma"),
             &PredefinedMenuItem::separator(),
             &PredefinedMenuItem::hide(None),
             &PredefinedMenuItem::hide_others(None),
@@ -403,9 +408,6 @@ fn build_menu() -> Menu {
         ],
     )
     .unwrap();
-    let item = |id: &str, text: &str, accel: &str| {
-        MenuItem::with_id(id, text, true, Some(accel.parse().unwrap()))
-    };
     let file = Submenu::with_items(
         "File",
         true,
@@ -1366,8 +1368,18 @@ impl Browser {
             .collect()
     }
 
+    fn edit_config(&self) {
+        match config::edit(&data_dir().join("config.toml")) {
+            Ok(()) => self.note("restart quill to apply config changes"),
+            Err(e) => {
+                eprintln!("quill: cannot edit config: {e}");
+                self.note("could not open config.toml in a text editor");
+            }
+        }
+    }
+
     fn open_palette(&mut self) {
-        let picks = self
+        let mut picks: Vec<_> = self
             .actions
             .iter()
             .filter(|a| a.id != "palette")
@@ -1383,6 +1395,17 @@ impl Browser {
                 action: PickAction::Run(a.id.clone()),
             })
             .collect();
+        picks.push(Pick {
+            kind: String::new(),
+            title: "edit config".into(),
+            detail: if cfg!(target_os = "macos") {
+                "Cmd-,"
+            } else {
+                "Ctrl-,"
+            }
+            .into(),
+            action: PickAction::EditConfig,
+        });
         self.open_pick("run", picks);
     }
 
@@ -1456,6 +1479,7 @@ impl Browser {
             return;
         };
         match pick.action {
+            PickAction::EditConfig => self.edit_config(),
             PickAction::Run(id) => {
                 let js = format!("window.quillRun?.({})", serde_json::to_string(&id).unwrap());
                 platform::run_in_quill_world(
@@ -1987,6 +2011,7 @@ impl Browser {
     fn handle(&mut self, event: UserEvent) -> bool {
         match event {
             UserEvent::Menu(id) => match id.as_str() {
+                "edit_config" => self.edit_config(),
                 "new_tab" => self.open_cmdline(true, false),
                 "private_tab" => self.open_private(),
                 "open_location" => self.open_cmdline(false, true),
@@ -2425,7 +2450,7 @@ fn main() {
     let saved = sessions.data.active().session.clone();
     let unblocked = blocking::Allowlist::load(data_dir.join("unblocked-sites.txt"));
     let blocklists = blocking::lists(&data_dir);
-    let search = config::load(&data_dir.join("config.json"));
+    let search = config::load(&data_dir.join("config.toml"));
     let mut browser = Browser::new(
         window, proxy, history, sessions, blocklists, unblocked, search,
     );

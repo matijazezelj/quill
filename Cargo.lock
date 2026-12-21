@@ -1771,6 +1771,7 @@ dependencies = [
  "serde_json",
  "tao",
  "tokio",
+ "toml",
  "url",
  "uuid",
  "webkit2gtk",

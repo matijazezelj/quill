@@ -1,0 +1,9 @@
+# Restart quill after editing. Quill replaces {} with the encoded search query.
+[search]
+default = "https://duckduckgo.com/?q={}"
+
+# Uncomment a line to enable a keyword, then try "gh tokio" in the address bar.
+[search.engines]
+# gh = "https://github.com/search?q={}&type=code"
+# g = "https://www.google.com/search?q={}"
+# w = "https://en.wikipedia.org/w/index.php?search={}"
