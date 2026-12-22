@@ -2,7 +2,9 @@
 
 A minimal, keyboard-driven browser for macOS (Apple Silicon) and Linux, built on wry/tao (WKWebView on macOS, WebKitGTK on Linux).
 
-[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.5.1](https://github.com/matijazezelj/quill/releases/tag/v0.5.1)
+[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.6.0](https://github.com/matijazezelj/quill/releases/tag/v0.6.0)
+
+**New in 0.6.0** — Keep video floating while you browse and press `SPC A` to find tabs across sessions. In our [five-tab Mac benchmark](https://github.com/matijazezelj/quill/releases/tag/v0.6.0), median tab-switch response dropped from 11.43 ms to 4.13 ms.
 
 ![Three tabs with yellow link hints on the Rust homepage](docs/screenshots/hints.png)
 
@@ -14,7 +16,7 @@ On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap]
 
 The cask and Mac ZIP both install the same Developer ID signed app, notarised by Apple. See the [release notes](https://github.com/matijazezelj/quill/releases/latest) for first-launch instructions.
 
-**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.5.1-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
+**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.6.0-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
 
 ## Build and run
 
@@ -23,6 +25,8 @@ The cask and Mac ZIP both install the same Developer ID signed app, notarised by
     cargo run -- example.com     # optional start URL; https:// added when no scheme
 
 Requires macOS 15+ (the certificate popup, `g s`, uses Security APIs added in macOS 15), or Linux with WebKitGTK 2.40+ (`webkit2gtk-4.1`), GTK 3 and GLib 2.70+. See [Linux](#linux) for what differs there.
+
+Keep the core browser executable under 8 MB (8,000,000 bytes). CI and packaging check the release executable on macOS and the stripped executable on Linux using `scripts/check-size.sh`. The budget excludes bundled block lists, icons and the updater framework.
 
 ## App bundle
 
@@ -37,14 +41,14 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
 ## Linux
 
-Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.5.1, run the matching command in the download folder.
+Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.6.0, run the matching command in the download folder.
 
 | Format | Install or run |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./quill_0.5.1-1_amd64.deb` |
-| Fedora | `sudo dnf install ./quill-0.5.1-1.x86_64.rpm` |
-| Arch | `sudo pacman -U ./quill-0.5.1-1-x86_64.pkg.tar.zst` |
-| AppImage | `chmod +x quill-0.5.1-x86_64.AppImage && ./quill-0.5.1-x86_64.AppImage` |
+| Ubuntu / Debian | `sudo apt install ./quill_0.6.0-1_amd64.deb` |
+| Fedora | `sudo dnf install ./quill-0.6.0-1.x86_64.rpm` |
+| Arch | `sudo pacman -U ./quill-0.6.0-1-x86_64.pkg.tar.zst` |
+| AppImage | `chmod +x quill-0.6.0-x86_64.AppImage && ./quill-0.6.0-x86_64.AppImage` |
 
 All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+) and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
 
@@ -77,7 +81,7 @@ Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `
 
 For a hotfix, Cargo version `X.Y.Z+N` maps to release `X.Y.Z.N`. Pushing the tag `v$(scripts/version.sh)` runs `.github/workflows/release.yml`: it builds the macOS ZIP and Linux packages in read-only jobs. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
-    gh attestation verify quill-0.5.1-macos-arm64.zip -R matijazezelj/quill
+    gh attestation verify quill-0.6.0-macos-arm64.zip -R matijazezelj/quill
 
 Starting with 0.3.2, a separate macOS job checks the build digest, signs Sparkle and quill with Developer ID, submits the app to Apple for notarisation and staples the ticket. Sparkle signs the final ZIP. A signing or notarisation failure blocks publication.
 
@@ -105,7 +109,10 @@ A key quill acts on never reaches the page: not its keydown, and not its keypres
 | `gg` / `G` | Top / bottom |
 | `H` / `L` | Back / forward |
 | `r` | Reload |
-| `yy` | Copy the current URL |
+| `gp` / `gu` | Pin or unpin the tab / mute or unmute media |
+| `<<` / `>>` | Move the tab left / right within its pinned or unpinned group |
+| `gT` | Open another tab with the same URL, keeping private tabs private |
+| `yy` / `ym` | Copy the current URL / copy the page as a Markdown link |
 | `yp` | Copy the text of the last popup you opened on the page (`gh`, `gs`, `gr`, `gd`, `gm`, `SPC v`, `?`); text over about 16 KB is cut, and the confirmation says so |
 | `gh` | Popup with the page's response headers (cookie values hidden); Esc closes it |
 | `gr` | Popup with the server redirects that led to the page, first URL to last; Esc closes it |
@@ -128,7 +135,14 @@ Space is the leader: it opens a popup listing its keys. Pausing half a second af
 | `SPC e` | Edit URL |
 | `SPC p` | New private tab, with the command line open (see [Private tabs](#private-tabs)) |
 | `SPC SPC` | Command palette: every action by name, with its keys (see [Lists](#lists)) |
-| `SPC a` | Switch tab: a list of the open tabs |
+| `SPC a` | Search tabs in the current session |
+| `SPC A` | Search regular tabs across live and saved sessions by session name, title or URL |
+| `SPC s m` | Move this tab to another session |
+| `SPC s d` | Delete this session after typing its name |
+| `SPC R` | Reload config.toml |
+| `SPC i` | Return to the floating video's tab |
+| `SPC k` | Pause or resume the floating video |
+| `SPC d` | Dismiss the floating video and pause it |
 | `SPC s` | [Sessions](#session) menu. Follow with `s` to switch, `n` to create, `l` for the previous session, `r` to rename or `c` to change colour |
 | `SPC m` / `SPC M` / `SPC D` | Bookmark this page / open a bookmark / remove this page's bookmark (see [Bookmarks](#bookmarks)) |
 | `SPC B` | Open this page in another browser |
@@ -168,13 +182,15 @@ Links with `target=_blank` and `window.open()` open in a new tab. A page can onl
 
 ## Lists
 
-`SPC SPC`, `SPC a`, `SPC M` and `SPC B` open a list above the command line. Typing filters it: every word has to match, but loosely, so `gh` finds "GitHub" and `clt` finds "close tab"; the best match comes first and is selected. Tab / Shift-Tab, the arrows or Ctrl-N / Ctrl-P move, Enter chooses, Esc closes.
+`SPC SPC`, `SPC a`, `SPC A`, `SPC M` and `SPC B` open a list above the command line. Typing filters it: every word has to match, but loosely, so `gh` finds "GitHub" and `clt` finds "close tab"; the best match comes first and is selected. Tab / Shift-Tab, the arrows or Ctrl-N / Ctrl-P move, Enter chooses, Esc closes.
 
 - `SPC SPC`, the command palette, lists every action with its keys and runs the one you choose. The palette includes Edit Config alongside the page actions in `assets/actions.json`.
   ![Command palette showing actions and their shortcuts](docs/screenshots/commands.png)
 
 - `SPC a` lists the open tabs by title and URL and switches to the one you choose.
   ![Tab switcher with the Rust tab selected above Go and Python](docs/screenshots/switcher.png)
+
+- `SPC A` searches regular tabs across sessions. Matching considers the first 256 characters of the session name and title together and the first 256 of the URL separately.
 
 - `SPC B` lists the other apps on this machine that open https links and hands them the current page: for a site that needs something quill doesn't have, such as passkeys. quill starts the browser itself (`open -a` on macOS, its desktop entry on Linux), so the link doesn't go through your default browser.
 
@@ -232,7 +248,7 @@ The command line, the control socket's `open` (and so Raycast's Open URL) and `q
 2. Otherwise a URL with a scheme, or a single word that is `host.tld[/...]`, `localhost[:port]` or an IPv4 address, is opened (`https://` added when there's no scheme). Only http(s) and `about:blank` are allowed; `file:`, `javascript://` etc. are refused, and `javascript:alert(1)` (no `//`) is searched as text. A URL macOS can't parse (`https://a b.com/`, `https://example.com:badport`) is refused too.
 3. Anything else is searched with the default engine, DuckDuckGo unless configured.
 
-Choose **Edit Config** from the command palette (`SPC SPC`), press `Cmd-,` on macOS or `Ctrl-,` on Linux. Save the file in your text editor and restart quill to apply the changes.
+Choose **Edit Config** from the command palette (`SPC SPC`), press `Cmd-,` on macOS or `Ctrl-,` on Linux. Save the file in your text editor and press `SPC R` to apply the changes. A failed reload keeps your previous settings.
 
 On first launch quill creates [config.toml](config.toml) in its data folder. On macOS this is `~/Library/Application Support/quill/config.toml`. On Linux it is `$XDG_DATA_HOME/quill/config.toml` (normally `~/.local/share/quill/config.toml`). If you already have a valid `config.json`, quill imports your search settings when creating the TOML file and leaves the JSON file untouched.
 
@@ -248,17 +264,27 @@ gh = "https://github.com/search?q={}&type=code"
 w = "https://en.wikipedia.org/w/index.php?search={}"
 ```
 
-`{}` is replaced by the percent-encoded query. A template must contain exactly one `{}` and start with `http://` or `https://`; keys must be one word. Invalid entries are dropped with a warning on stderr (an invalid `default` falls back to DuckDuckGo). Invalid TOML or a malformed settings table produces a warning on stderr. Quill uses the defaults and leaves the file alone.
+`{}` is replaced by the percent-encoded query. A template must contain exactly one `{}` and start with `http://` or `https://`; keys must be one word. At startup, invalid entries are dropped with a warning on stderr (an invalid `default` falls back to DuckDuckGo). Invalid TOML or a malformed settings table produces a warning on stderr. Quill uses the defaults and leaves the file alone.
+
+## Floating video
+
+Switch tabs while a video is playing to keep watching in the bottom-right corner of the window. Hover over the player for controls. Returning to the source tab restores the page. Switching sessions or moving between private and regular tabs hides the player.
+
+This works with standard HTML video in the main page. Embedded frames and custom players may not work. To disable it, set `auto_pip = false` under `[video]` in `config.toml` and press `SPC R`.
 
 ## Session
 
+Pinned tabs stay on the left. Pinning changes the order and leaves the usual close shortcuts available. Mute lasts for the life of a tab. On Linux it silences the web view. On macOS muting starts at document creation and covers audio and video elements in the main document. Embedded players and Web Audio can still be audible.
+
+`SPC A` activates the selected tab directly, loading only that tab when opening a saved session. `SPC s m` moves the live page, including unsaved edits, and leaves you in the source session. The moved tab will be active when you switch to its destination. Moving a tab into a saved session leaves the other pages unopened. `SPC s d` closes every tab in the current session, including private tabs, after you type its name and press Enter. Escape cancels. The last session cannot be deleted.
+
 Click a tab’s title to switch to it or its **×** to close it. Closing a background tab keeps the current tab active. Press `X` to reopen the last closed tab.
 
-Press `SPC s n` and enter a name to start an empty session. Use `SPC s s` to filter sessions by name and Enter to switch. `SPC s l` toggles between the two most recent sessions, even after a restart. Rename the current session with `SPC s r` or change its colour with `SPC s c` (for example, `#64d6ac`). Names are unique regardless of case. The session name appears briefly when you switch, in the window title and beside the tabs when the strip is visible. A single tab keeps the full window.
+Press `SPC s n` and enter a name to start an empty session. Use `SPC s s` to filter sessions by name and Enter to switch. `SPC s l` toggles between the two most recent sessions, even after a restart. Rename the current session with `SPC s r` or change its colour with `SPC s c` (for example, `#64d6ac`). Names are unique regardless of case. The window title and tab strip show the session name. With one tab, the session name briefly overlays the page without resizing it.
 
 The picker marks the current session **active**, other open sessions **live**, and sessions on disk **saved**. Switching keeps live pages in memory, including unfinished forms. Downloads continue and hidden pages can still use memory and CPU. WebKit or a site can still suspend a page or disconnect a terminal. Sessions share logins, history, bookmarks and settings. Private tabs stay live across switches but are excluded from saved tabs and picker counts. The tab switcher, closed tabs and control socket tab commands apply to the current session.
 
-Quitting keeps the sessions. Closing the last tab leaves an empty session when other sessions exist or a download is running. Otherwise it clears that session and quits. At launch quill loads the active page of the last session. Other sessions wait until you choose them, and their other tabs wait until selected. `quill <url>` opens an additional tab. Only URLs, titles, tab order and the active tab are restored. Save drafts before quitting. Form contents, terminal connections and back/forward history do not survive restart.
+Quitting keeps the sessions. Closing the last tab leaves an empty session when other sessions exist or a download is running. Otherwise it clears that session and quits. At launch quill loads the active page of the last session. Other sessions wait until you choose them, and their other tabs wait until selected. `quill <url>` opens an additional tab. Quill restores URLs, titles, pins, tab order and the active tab. It batches routine changes for one second and writes the session files in the background. Session edits, switches, tab transfers and quitting wait for the files to be saved. A crash can lose the latest changes. Save drafts before quitting. Form contents, terminal connections and back/forward history do not survive restart.
 
 On first launch the old `session.json` becomes the Default session. The original file stays untouched. If its JSON is damaged, the Default session starts empty. quill atomically replaces `sessions.json` and keeps the previous validated snapshot in `sessions.json.bak`. If the main file is missing or corrupt, quill restores the backup. If neither copy can be decoded, startup stops to preserve the files. Invalid or disallowed URLs are skipped during restore.
 
@@ -294,7 +320,7 @@ Newline-delimited JSON: one request per line, one response per line. Every reque
 | Command | Fields | `data` |
 |---|---|---|
 | `open` | `url`, `new_tab` (default false) | `{id}` of the tab. Same URL/search rule as the command line |
-| `list_tabs` | | `[{id, title, url, active}]` |
+| `list_tabs` | | `[{id, title, url, active, private, pinned, muted}]` |
 | `focus_tab` | `tab` | `null`; also brings quill to the front |
 | `close_tab` | `tab` | `null`; see [Session](#session) for last-tab behaviour |
 | `back` / `forward` / `reload` | | `null`; act on the active tab |
@@ -331,7 +357,7 @@ npm run lint
 
 ## History
 
-`~/Library/Application Support/quill/history.db` (SQLite), table `visits(url, title, visited_at)` with `visited_at` in unix seconds. A row is added when a navigation commits (not for `about:blank`) and gets its title when the page sets one. Nothing else is recorded.
+`~/Library/Application Support/quill/history.db` (SQLite), table `visits(url, title, visited_at)` with `visited_at` in unix seconds. A row is added when a navigation commits (not for `about:blank`) and receives the latest title in the next batch. Searching history and quitting flush pending titles. Nothing else is recorded.
 
 ## Security
 

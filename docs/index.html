@@ -85,9 +85,11 @@ video{display:block;width:100%;height:auto;margin-top:20px;border-radius:12px;ba
 .bar-row span{font-weight:600}
 .bar-track{background:var(--panel);border-radius:8px;overflow:hidden}
 .bar-fill{background:var(--soft);color:#fff;padding:8px 10px;border-radius:8px;font-weight:600;white-space:nowrap;font-size:15px}
+#diskbars .bar-row{grid-template-columns:minmax(0,13em) minmax(0,1fr) 5em}
+#diskbars .bar-fill{height:20px;padding:0}
 .bar-fill.q{background:var(--accent);color:light-dark(#fff,#0b0b10)}
 .note2{font-size:14px;color:var(--soft);margin-top:18px}
-@media(max-width:560px){.bar-row{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.bar-row{grid-template-columns:minmax(0,1fr)}#diskbars .bar-row{grid-template-columns:minmax(0,1fr) 5em}#diskbars .bar-track{grid-row:2;grid-column:1/-1}}
 .limits{border-left:4px solid var(--hint);padding:2px 0 2px 18px}
 .stack-line{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .stack-line code{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13px}
@@ -104,7 +106,7 @@ footer{color:var(--soft);font-size:14px}
       <div class="logo" aria-hidden="true">q</div>
       <h1>quill: a browser you drive from the keyboard</h1>
       <p>A small browser for macOS and Linux, built in Rust on WebKit. Follow links with Vim-style keys, press Space for commands and block ads and trackers on both platforms.</p>
-      <div class="tags"><a class="gh" href="#install">Get quill 0.5.1</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
+      <div class="tags"><a class="gh" href="#install">Get quill 0.6.0</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
     </div>
     <div>
       <div class="win" role="img" aria-label="Mock-up of the quill window showing link hints on a page and the Space leader popup">
@@ -209,10 +211,13 @@ footer{color:var(--soft);font-size:14px}
     <p>The same five public pages open in five tabs, measured 30 seconds after loading. The figure is the memory footprint (what Activity Monitor calls Memory) summed over the browser and all its helper processes, median of three samples.</p>
     <div class="bars" id="membars"></div>
     <p class="note2">Measured 12 December 2026 on a MacBook Pro (M3 Pro, 36 GB), macOS 27.3. Pages: Wikipedia (Rust), Hacker News, a GitHub repository, MDN (HTML) and The Guardian. qutebrowser ran in a fresh profile, where its ad blocker has no lists yet. Safari wasn't measured, because it would have run with the tester's own windows and extensions. Energy use hasn't been measured yet.</p>
+    <h3 style="margin-top:28px">Tab switches take 64% less time in our Mac test</h3>
+    <p>Median tab-switch response fell from 11.43 ms in quill 0.5.1 to <strong>4.13 ms in 0.6.0</strong>. A page that changed its title 20 times in two seconds triggered just 3 session file rewrites, down from 23. Routine saves now run in the background.</p>
+    <p class="note2">We timed 90 tab switches per version over three rounds on the same Apple Silicon Mac, with five tabs, fresh profiles and block lists off. Timing ends when the control socket replies. <a href="https://github.com/matijazezelj/quill/releases/tag/v0.6.0">See the 0.6.0 benchmarks and shortcuts.</a></p>
     <h3 style="margin-top:28px">On disk</h3>
-    <p>In the 0.2.0 Mac build, the block lists accounted for 27 MB of the 32 MB app. Since 0.3.1 the Mac release also bundles the Sparkle updater.</p>
+    <p>The <a href="https://github.com/matijazezelj/quill/releases/tag/v0.4.1">quill 0.4.1 Mac download</a> is 5.1 MB. Unzipped, the app totals 36.4 MB, including 28.2 MB of block lists.</p>
     <div class="bars" id="diskbars"></div>
-    <p class="note2">quill 0.2.0, December 2026. The browser's own data (history, session, settings) is a few dozen KB; WebKit's cache and site data come on top, as for any browser.</p>
+    <p class="note2">Measured in December 2026 by summing file sizes in the Mac app bundle (1 MB = 1,000,000 bytes). History, settings, session data and WebKit’s cache and site data are separate.</p>
   </div>
 </section>
 
@@ -251,13 +256,13 @@ footer{color:var(--soft);font-size:14px}
 
 <section class="band alt" id="install">
   <div class="wrap">
-    <h2>Download quill 0.5.1 or build from source</h2>
+    <h2>Download quill 0.6.0 or build from source</h2>
     <div class="grid">
       <div>
         <h3>macOS 15+ · Apple Silicon</h3>
         <p>Install with <a href="https://github.com/matijazezelj/homebrew-tap">Homebrew</a></p>
         <pre><code>brew install --cask matijazezelj/tap/quill</code></pre>
-        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.5.1/quill-0.5.1-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.5.1">release notes</a> for verification and first launch.</p>
+        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.6.0/quill-0.6.0-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.6.0">release notes</a> for verification and first launch.</p>
         <p>Upgrading from 0.3.0 or earlier? Quit quill and replace the app manually. From 0.3.1, the release app checks for updates automatically. Click <strong>Update</strong> in the title bar to download, then <strong>Relaunch</strong> when you’re ready.</p>
         <p>The build script installs the app in <code>~/Applications</code>. You’ll need Rust installed.</p>
         <pre><code>git clone https://github.com/matijazezelj/quill.git
@@ -267,7 +272,7 @@ scripts/bundle.sh install</code></pre>
       </div>
       <div id="linux">
         <h3>Linux · WebKitGTK</h3>
-        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.5.1">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
+        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.6.0">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
         <p>Build from source with Rust, Bash, curl, Python 3 and the development packages for WebKitGTK 2.40+ (4.1 API), GTK 3 and GLib 2.70+.</p>
         <p>These commands install the libraries and build quill on Ubuntu 24.04.</p>
         <pre><code>sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev
@@ -287,6 +292,9 @@ scripts/install-linux.sh</code></pre>
   const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
   const keys = [
     [['o'],'Open in this tab (command line)'],[['O'],'Open in a new tab'],[['g','o'],'Edit the current URL'],
+    [['g','p'],'Pin or unpin tab'],[['g','u'],'Mute or unmute media'],[['<','<'],'Move tab left'],[['>','>'],'Move tab right'],[['g','T'],'Duplicate tab URL'],[['y','m'],'Copy Markdown link'],
+    [['SPC','A'],'Search regular tabs across sessions'],[['SPC','s','m'],'Move tab to session'],[['SPC','s','d'],'Delete session with confirmation'],[['SPC','R'],'Reload config'],
+    [['SPC','i'],'Return to video tab'],[['SPC','k'],'Pause or resume floating video'],[['SPC','d'],'Dismiss and pause floating video'],
     [['J'],'Next tab'],[['K'],'Previous tab'],[['x'],'Close tab'],[['X'],'Reopen closed tab (last 10)'],
     [['H'],'Back'],[['L'],'Forward'],[['r'],'Reload'],[['y','y'],'Copy URL'],[['y','p'],'Copy the last popup'],[['g','h'],'Response headers of the page'],[['g','r'],'Redirects that led to the page'],[['g','d'],'Load timings of the page, with requests and bytes until load'],[['g','D'],'Keep the timings in the tab strip as you browse'],[['g','m'],'Memory and CPU of this tab, all tabs and quill'],[['g','s'],'TLS certificate of the page'],
     [['j'],'Scroll down'],[['k'],'Scroll up'],[['d'],'Half page down'],[['u'],'Half page up'],
@@ -305,9 +313,10 @@ scripts/install-linux.sh</code></pre>
   const fill = (id, list) => document.getElementById(id).innerHTML = list.map(card).join('');
 
   fill('features', [
-    ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Edit Config opens config.toml for custom search engines. Restart quill after saving','Completes from open tabs, bookmarks and history, ranked by how often and recently you visited','A quickmark\'s name opens its page','Cmd-L / go prefill the current URL for editing']],
+    ['Command line', ['Shows open: or tabOpen: so you know where it goes','URLs, bare hosts and localhost open directly; anything else is a DuckDuckGo search','Edit Config opens config.toml for custom search engines. Press SPC R after saving','Completes from open tabs, bookmarks and history, ranked by how often and recently you visited','A quickmark\'s name opens its page','Cmd-L / go prefill the current URL for editing']],
     ['Command palette', ['SPC SPC lists every action with its keys','Type a few letters to filter: clt finds close tab','Cmd-comma on macOS or Ctrl-comma on Linux opens your settings']],
     ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM and same-origin iframes; F opens in a background tab, yf copies the link']],
+    ['Floating video', ['Switch tabs while a video plays to watch in the bottom right','SPC k pauses or resumes playback, SPC i returns to the tab','Works with standard video in the main page']],
     ['Tabs', ['Click a tab or use J/K to switch. Click × to close a tab without switching to it','SPC a lists the open tabs; type part of a title or URL and press Enter','SPC 1–9 jumps to a tab, SPC z back to the one you were on','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs','Tab URLs follow single-page apps (pushState, #fragments)']],
     ['Bookmarks', ['SPC m bookmarks the page; a short name makes it a quickmark you can type in the command line','SPC M lists them, Ctrl-D deletes the selected one','Kept in a plain bookmarks.json you can edit']],
     ['Zoom', ['zi / zo / zz, or Cmd-= / Cmd-- / Cmd-0, from 50% to 300%','Remembered per site and applied in every tab showing it','On macOS a trackpad pinch magnifies part of the page, as in Safari']],
@@ -337,9 +346,9 @@ scripts/install-linux.sh</code></pre>
   ]);
   const mem = [['quill, ad blocking on', 532, 'q'], ['quill, ad blocking off', 533, 'q'], ['qutebrowser 3.7', 600, '']];
   const top = Math.max(...mem.map(m => m[1]));
-  const disk = [['quill.app', 32, 'q'], ['block lists inside', 27, ''], ['binary inside', 4.6, ''], ['download (zip)', 3.9, 'q']];
+  const disk = [['quill.app', 36.4, 'q'], ['Block lists', 28.2, ''], ['quill executable', 5.2, ''], ['Sparkle updater', 2.9, ''], ['Download (ZIP)', 5.1, 'q']];
   document.getElementById('diskbars').innerHTML = disk.map(([n, v, c]) =>
-    `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / 32 * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
+    `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / disk[0][1] * 100).toFixed(1)}%"></div></div><span>${v} MB</span></div>`).join('');
   document.getElementById('membars').innerHTML = mem.map(([n, v, c]) =>
     `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / top * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
   document.getElementById('limitlist').innerHTML = [
