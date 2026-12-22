@@ -10,6 +10,8 @@ pub use uuid::Uuid;
 pub struct SavedTab {
     pub url: String,
     pub title: String,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -88,6 +90,7 @@ impl Sessions {
 pub struct Store {
     path: PathBuf,
     pub data: Sessions,
+    pending: Option<std::thread::JoinHandle<Result<Sessions, String>>>,
 }
 
 impl Store {
@@ -95,7 +98,13 @@ impl Store {
         let path = dir.join("sessions.json");
         let backup = path.with_extension("json.bak");
         let problem = match read(&path)?.map(|bytes| decode(&path, &bytes)) {
-            Some(Ok(data)) => return Ok(Self { path, data }),
+            Some(Ok(data)) => {
+                return Ok(Self {
+                    path,
+                    data,
+                    pending: None,
+                });
+            }
             Some(Err(error)) => Some(error),
             None => None,
         };
@@ -111,20 +120,57 @@ impl Store {
             data
         };
         write(&path, &data)?;
-        Ok(Self { path, data })
+        Ok(Self {
+            path,
+            data,
+            pending: None,
+        })
+    }
+
+    pub fn saving(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn save_background(&mut self, data: Sessions, notify: impl FnOnce() + Send + 'static) {
+        assert!(!self.saving());
+        if data == self.data {
+            return;
+        }
+        let path = self.path.clone();
+        let previous = self.data.clone();
+        self.pending = Some(std::thread::spawn(move || {
+            let result = persist(&path, &previous, data);
+            notify();
+            result
+        }));
+    }
+
+    pub fn finish(&mut self) -> Result<(), String> {
+        if let Some(worker) = self.pending.take() {
+            self.data = worker.join().map_err(|_| "session writer stopped")??;
+        }
+        Ok(())
     }
 
     pub fn save(&mut self, data: Sessions) -> Result<(), String> {
-        if data == self.data {
-            return Ok(());
+        // A session edit or quit supersedes any queued snapshot. Always wait for
+        // the writer before reusing its temporary files and rotating the backup.
+        if let Err(e) = self.finish() {
+            eprintln!("quill: previous session save failed: {e}");
         }
-        data.validate()?;
-        // Never rotate a possibly corrupted file over the last validated snapshot.
-        write(&self.path.with_extension("json.bak"), &self.data)?;
-        write(&self.path, &data)?;
-        self.data = data;
+        if data != self.data {
+            self.data = persist(&self.path, &self.data, data)?;
+        }
         Ok(())
     }
+}
+
+fn persist(path: &Path, previous: &Sessions, data: Sessions) -> Result<Sessions, String> {
+    data.validate()?;
+    // Never rotate a possibly corrupted file over the last validated snapshot.
+    write(&path.with_extension("json.bak"), previous)?;
+    write(path, &data)?;
+    Ok(data)
 }
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -212,6 +258,8 @@ mod tests {
         assert_eq!(store.data.active().session.active, 0);
         assert_eq!(store.data.active().session.tabs[0].title, "Example");
         let mut next = store.data.clone();
+        assert!(!next.active().session.tabs[0].pinned);
+        next.sessions[0].session.tabs[0].pinned = true;
         let work = NamedSession::new("Work".into(), "#2DA60A".into());
         next.previous = Some(next.active);
         next.active = work.id;
@@ -244,6 +292,37 @@ mod tests {
         fs::write(dir.join("sessions.json.bak"), "broken").unwrap();
         assert!(Store::open(&dir).is_err());
         assert_eq!(fs::read_to_string(&store.path).unwrap(), "{");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn edit_waits_for_pending_save_and_backs_it_up() {
+        let dir = test_dir();
+        let mut store = Store::open(&dir).unwrap();
+        let mut first = store.data.clone();
+        first.sessions[0].name = "First".into();
+        store.save_background(first.clone(), || {});
+        let mut next = first.clone();
+        next.sessions[0].name = "Next".into();
+        store.save(next.clone()).unwrap();
+        assert_eq!(Store::open(&dir).unwrap().data, next);
+        fs::remove_file(&store.path).unwrap();
+        assert_eq!(Store::open(&dir).unwrap().data, first);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_background_write_keeps_last_good_snapshot() {
+        let dir = test_dir();
+        let mut store = Store::open(&dir).unwrap();
+        let original = store.data.clone();
+        let mut next = original.clone();
+        next.sessions[0].name = "Next".into();
+        fs::create_dir(dir.join("sessions.json.tmp")).unwrap();
+        store.save_background(next, || {});
+        assert!(store.finish().is_err());
+        assert_eq!(store.data, original);
+        assert_eq!(Store::open(&dir).unwrap().data, original);
         fs::remove_dir_all(dir).unwrap();
     }
 

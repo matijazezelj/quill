@@ -1,4 +1,4 @@
-# Restart quill after editing. Quill replaces {} with the encoded search query.
+# Press SPC R in quill after saving. Quill replaces {} with the encoded search query.
 [search]
 default = "https://duckduckgo.com/?q={}"
 
@@ -7,3 +7,7 @@ default = "https://duckduckgo.com/?q={}"
 # gh = "https://github.com/search?q={}&type=code"
 # g = "https://www.google.com/search?q={}"
 # w = "https://en.wikipedia.org/w/index.php?search={}"
+
+[video]
+# Float a playing video inside quill when switching tabs.
+auto_pip = true

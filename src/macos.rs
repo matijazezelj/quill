@@ -562,6 +562,37 @@ pub fn allow_pinch_zoom(web_view: &WKWebView) {
     unsafe { web_view.setAllowsMagnification(true) };
 }
 
+pub fn set_muted(web_view: &WKWebView, muted: bool) {
+    let mtm = MainThreadMarker::new().expect("mute off the main thread");
+    let source = NSString::from_str("window.quillMute(true)");
+    // SAFETY: this controller belongs to this tab alone. WebKit only supports
+    // removing all scripts, so preserve Quill's and Wry's other scripts.
+    unsafe {
+        let controller = web_view.configuration().userContentController();
+        if muted {
+            let world = WKContentWorld::worldWithName(&NSString::from_str(WORLD_NAME), mtm);
+            let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                WKUserScript::alloc(mtm),
+                &source,
+                WKUserScriptInjectionTime::AtDocumentStart,
+                true,
+                &world,
+            );
+            controller.addUserScript(&script);
+        } else {
+            let scripts = controller.userScripts();
+            controller.removeAllUserScripts();
+            for index in 0..scripts.count() {
+                let script = scripts.objectAtIndex(index);
+                if script.source() != source {
+                    controller.addUserScript(&script);
+                }
+            }
+        }
+    }
+    run_in_quill_world(web_view, &format!("window.quillMute?.({muted})"));
+}
+
 /// Runs `js` in the main frame's quill world, where only inject.js can see it.
 pub fn run_in_quill_world(web_view: &WKWebView, js: &str) {
     let mtm = MainThreadMarker::new().expect("script off the main thread");

@@ -24,12 +24,31 @@ impl Default for Search {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Config {
+    pub search: Search,
+    pub video: Video,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Video {
+    pub auto_pip: bool,
+}
+
+impl Default for Video {
+    fn default() -> Self {
+        Self { auto_pip: true }
+    }
+}
+
 // Values are kept untyped so one wrongly typed entry is dropped on its own
 // instead of failing the whole file.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct RawConfig {
     search: RawSearch,
+    video: Video,
 }
 
 #[derive(Deserialize, Default)]
@@ -55,10 +74,10 @@ fn check_template(value: &Value) -> Result<String, &'static str> {
     Ok(template.to_string())
 }
 
-fn validate(raw: RawConfig) -> (Search, Vec<String>) {
+fn validate(raw: RawSearch) -> (Search, Vec<String>) {
     let mut warnings = Vec::new();
     let mut search = Search::default();
-    if let Some(value) = raw.search.default {
+    if let Some(value) = raw.default {
         match check_template(&value) {
             Ok(t) => search.default = t,
             Err(e) => warnings.push(format!(
@@ -66,7 +85,7 @@ fn validate(raw: RawConfig) -> (Search, Vec<String>) {
             )),
         }
     }
-    for (key, value) in raw.search.engines {
+    for (key, value) in raw.engines {
         if key.is_empty() || key.contains(char::is_whitespace) {
             warnings.push(format!(
                 "search.engines {key:?}: key must be one word, dropped"
@@ -85,27 +104,40 @@ fn validate(raw: RawConfig) -> (Search, Vec<String>) {
 
 const TEMPLATE: &str = include_str!("../config.toml");
 
-fn read(path: &Path) -> io::Result<Search> {
+pub fn reload(path: &Path) -> io::Result<Config> {
+    parse_file(path, true)
+}
+
+fn read(path: &Path) -> io::Result<Config> {
+    parse_file(path, false)
+}
+
+fn parse_file(path: &Path, strict: bool) -> io::Result<Config> {
     let text = fs::read_to_string(path)?;
-    let raw = if path.extension().is_some_and(|ext| ext == "json") {
+    let raw: RawConfig = if path.extension().is_some_and(|ext| ext == "json") {
         serde_json::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
     } else {
         toml::from_str(&text).map_err(io::Error::other)?
     };
-    let (search, warnings) = validate(raw);
+    let (search, warnings) = validate(raw.search);
+    if strict && !warnings.is_empty() {
+        return Err(io::Error::other(warnings.join(", ")));
+    }
     for warning in warnings {
         eprintln!("quill: {}: {warning}", path.display());
     }
-    Ok(search)
+    Ok(Config {
+        search,
+        video: raw.video,
+    })
 }
 
-fn create(path: &Path) -> io::Result<Search> {
+fn create(path: &Path) -> io::Result<Config> {
     let legacy = path.with_extension("json");
-    let (search, text) = match read(&legacy) {
-        Ok(search) => {
-            let text = toml::to_string_pretty(&BTreeMap::from([("search", &search)]))
-                .map_err(io::Error::other)?;
-            (search, text)
+    let (config, text) = match read(&legacy) {
+        Ok(config) => {
+            let text = toml::to_string_pretty(&config).map_err(io::Error::other)?;
+            (config, text)
         }
         Err(e)
             if matches!(
@@ -116,15 +148,15 @@ fn create(path: &Path) -> io::Result<Search> {
             if e.kind() == io::ErrorKind::InvalidData {
                 eprintln!("quill: invalid {}: {e}, using defaults", legacy.display());
             }
-            (Search::default(), TEMPLATE.into())
+            (Config::default(), TEMPLATE.into())
         }
         Err(e) => return Err(io::Error::other(format!("{}: {e}", legacy.display()))),
     };
     fs::File::create_new(path)?.write_all(text.as_bytes())?;
-    Ok(search)
+    Ok(config)
 }
 
-pub fn load(path: &Path) -> Search {
+pub fn load(path: &Path) -> Config {
     read(path)
         .or_else(|e| {
             if e.kind() == io::ErrorKind::NotFound {
@@ -135,7 +167,7 @@ pub fn load(path: &Path) -> Search {
         })
         .unwrap_or_else(|e| {
             eprintln!("quill: {}: {e}, using defaults", path.display());
-            Search::default()
+            Config::default()
         })
 }
 
@@ -182,7 +214,7 @@ pub mod tests {
 }"#;
 
     fn parse(text: &str) -> Result<(Search, Vec<String>), serde_json::Error> {
-        serde_json::from_str(text).map(validate)
+        serde_json::from_str::<RawConfig>(text).map(|raw| validate(raw.search))
     }
 
     pub fn example() -> Search {
@@ -227,15 +259,21 @@ pub mod tests {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&dir).unwrap();
         let path = dir.join("config.toml");
-        assert_eq!(load(&path), Search::default());
+        assert_eq!(load(&path), Config::default());
         assert_eq!(fs::read_to_string(&path).unwrap(), TEMPLATE);
-        assert_eq!(read(&path).unwrap(), Search::default());
+        assert_eq!(read(&path).unwrap(), Config::default());
         fs::write(&path, TEMPLATE.replace("# gh =", "gh =")).unwrap();
-        assert_eq!(load(&path).engines["gh"], example().engines["gh"]);
-        fs::write(&path, TEMPLATE.replace("# gh =", "gh =") + "bad = 12\n").unwrap();
-        assert_eq!(load(&path).engines.len(), 1);
+        assert_eq!(load(&path).search.engines["gh"], example().engines["gh"]);
+        fs::write(&path, TEMPLATE.replace("# gh =", "bad = 12\ngh =")).unwrap();
+        assert_eq!(load(&path).search.engines.len(), 1);
+        assert!(reload(&path).is_err());
+        fs::write(&path, "[video]\nauto_pip = false").unwrap();
+        assert!(!reload(&path).unwrap().video.auto_pip);
+        fs::write(&path, "[search]").unwrap();
+        assert!(load(&path).video.auto_pip);
         fs::write(&path, "[broken").unwrap();
-        assert_eq!(load(&path), Search::default());
+        assert!(reload(&path).is_err());
+        assert_eq!(load(&path), Config::default());
         assert_eq!(fs::read_to_string(&path).unwrap(), "[broken");
         fs::remove_dir_all(dir).unwrap();
     }
@@ -247,16 +285,16 @@ pub mod tests {
         let path = dir.join("config.toml");
         let old = dir.join("config.json");
         fs::write(&old, "{broken").unwrap();
-        assert_eq!(load(&path), Search::default());
+        assert_eq!(load(&path), Config::default());
         assert_eq!(fs::read_to_string(&old).unwrap(), "{broken");
         assert_eq!(fs::read_to_string(&path).unwrap(), TEMPLATE);
         fs::remove_file(&path).unwrap();
         fs::write(&old, EXAMPLE).unwrap();
-        assert_eq!(load(&path), example());
-        assert_eq!(read(&path).unwrap(), example());
+        assert_eq!(load(&path).search, example());
+        assert_eq!(read(&path).unwrap().search, example());
         assert_eq!(fs::read_to_string(&old).unwrap(), EXAMPLE);
         fs::write(&path, TEMPLATE).unwrap();
-        assert_eq!(load(&path), Search::default());
+        assert_eq!(load(&path), Config::default());
         fs::remove_dir_all(dir).unwrap();
     }
 }

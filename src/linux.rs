@@ -138,6 +138,33 @@ impl DownloadState {
     }
 
     fn adopt(self: &Rc<Self>, download: &Download) {
+        // Wry registers a default destination handler even without a callback.
+        // The first handler wins, so take over this download before choosing a path.
+        use glib::gobject_ffi as g;
+        // SAFETY: this live Download is on the GTK thread. Match only handlers
+        // for its decide-destination signal, before installing our own.
+        unsafe {
+            let object = download.as_ptr().cast();
+            let signal = g::g_signal_lookup(
+                c"decide-destination".as_ptr(),
+                wk::webkit_download_get_type(),
+            );
+            loop {
+                let id = g::g_signal_handler_find(
+                    object,
+                    g::G_SIGNAL_MATCH_ID,
+                    signal,
+                    0,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                );
+                if id == 0 {
+                    break;
+                }
+                g::g_signal_handler_disconnect(object, id);
+            }
+        }
         let tab = download.web_view().and_then(|view| self.tab_of(&view));
         // Set once quill accepted a destination.
         let accepted: Rc<RefCell<Option<PathBuf>>> = Rc::default();
@@ -204,34 +231,20 @@ fn page_headers(url: String, response: &URIResponse) -> Option<PageHeaders> {
     })
 }
 
-/// Stops watching when dropped.
-pub struct UrlWatch {
-    web_view: WebView,
-    handler: Option<glib::SignalHandlerId>,
-}
-
-impl Drop for UrlWatch {
-    fn drop(&mut self) {
-        if let Some(handler) = self.handler.take() {
-            self.web_view.disconnect(handler);
-        }
-    }
-}
+// GTK disconnects the signal when it destroys the widget.
+pub struct UrlWatch;
 
 /// Calls `on_change` with the web view's URL whenever it changes. Unlike the
 /// load events this also sees same-document changes: pushState, replaceState
 /// and fragments, which single-page apps use to navigate.
 pub fn watch_url(web_view: &WebView, on_change: impl Fn(String) + 'static) -> UrlWatch {
-    let handler = web_view.connect_uri_notify(move |view| {
+    web_view.connect_uri_notify(move |view| {
         // WebKit empties the URL when the page's process dies.
         if let Some(url) = view.uri().filter(|url| !url.is_empty()) {
             on_change(url.to_string());
         }
     });
-    UrlWatch {
-        web_view: web_view.clone(),
-        handler: Some(handler),
-    }
+    UrlWatch
 }
 
 /// The guard's handlers belong to the web view and go away with it.
@@ -407,6 +420,10 @@ fn track_page(web_view: &WebView) {
             view.load_uri(&url);
         }
     });
+}
+
+pub fn set_muted(web_view: &WebView, muted: bool) {
+    web_view.set_is_muted(muted);
 }
 
 /// Runs `js` in the main frame's quill world, where only inject.js can see it.

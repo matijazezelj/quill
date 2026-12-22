@@ -23,11 +23,24 @@
     private_tab: { cmd: "open_private" },
     palette: { cmd: "open_palette" },
     tabs: { cmd: "open_tabs" },
+    all_tabs: { cmd: "all_tabs" },
+    pin_tab: { cmd: "pin_tab" },
+    mute_tab: { cmd: "mute_tab" },
+    move_left: { cmd: "move_left" },
+    move_right: { cmd: "move_right" },
+    session_move: { cmd: "session_move" },
+    session_delete: { cmd: "session_delete" },
+    reload_config: { cmd: "reload_config" },
+    duplicate_tab: { cmd: "duplicate_tab" },
+    yank_markdown: { cmd: "yank_markdown" },
     sessions: { cmd: "sessions" },
     session_new: { cmd: "session_new" },
     session_last: { cmd: "session_last" },
     session_rename: { cmd: "session_rename" },
     session_color: { cmd: "session_color" },
+    pip_return: { cmd: "pip_return" },
+    pip_toggle: { cmd: "pip_toggle" },
+    pip_close: { cmd: "pip_close" },
     next_tab: { cmd: "next_tab" },
     prev_tab: { cmd: "prev_tab" },
     last_tab: { cmd: "last_tab" },
@@ -838,4 +851,41 @@
   }
 
   listen(window);
+})();
+
+(() => {
+  let muted = false;
+  let changed = new WeakSet();
+  const silence = (media) => {
+    if (muted && media instanceof HTMLMediaElement && !media.muted) {
+      changed.add(media);
+      media.muted = true;
+    }
+  };
+  const watch = new MutationObserver(records => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        silence(node);
+        node.querySelectorAll("video,audio").forEach(silence);
+      }
+    }
+  });
+  window.quillMute = (value) => {
+    if (muted === value) return;
+    muted = value;
+    if (muted) {
+      watch.observe(document, { childList: true, subtree: true });
+      document.querySelectorAll("video,audio").forEach(silence);
+    } else {
+      watch.disconnect();
+      document.querySelectorAll("video,audio").forEach(media => {
+        if (changed.has(media)) media.muted = false;
+      });
+      changed = new WeakSet();
+    }
+  };
+  for (const event of ["play", "volumechange"]) {
+    document.addEventListener(event, e => silence(e.target), true);
+  }
 })();

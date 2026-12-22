@@ -24,13 +24,17 @@ pub struct Entry {
 
 pub struct History {
     conn: Connection,
+    titles: std::collections::HashMap<i64, String>,
 }
 
 impl History {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
-        Ok(History { conn })
+        Ok(History {
+            conn,
+            titles: Default::default(),
+        })
     }
 
     /// Returns the row id, so the title can be filled in once the page sets it.
@@ -42,16 +46,29 @@ impl History {
         Ok(self.conn.last_insert_rowid())
     }
 
-    pub fn set_title(&self, visit: i64, title: &str) -> rusqlite::Result<()> {
-        self.conn.execute(
-            "UPDATE visits SET title = ?1 WHERE rowid = ?2",
-            params![title, visit],
-        )?;
+    pub fn set_title(&mut self, visit: i64, title: String) {
+        self.titles.insert(visit, title);
+    }
+
+    pub fn flush_titles(&mut self) -> rusqlite::Result<()> {
+        if self.titles.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut update = tx.prepare_cached("UPDATE visits SET title = ?1 WHERE rowid = ?2")?;
+            for (visit, title) in &self.titles {
+                update.execute(params![title, visit])?;
+            }
+        }
+        tx.commit()?;
+        self.titles.clear();
         Ok(())
     }
 
     /// Most recent visit per URL whose URL or title contains `query`, newest first.
-    pub fn search(&self, query: &str, limit: usize) -> rusqlite::Result<Vec<Entry>> {
+    pub fn search(&mut self, query: &str, limit: usize) -> rusqlite::Result<Vec<Entry>> {
+        self.flush_titles()?;
         let pattern = like_pattern(query);
         // SQLite takes the bare `title` from the row that holds MAX(visited_at).
         let mut stmt = self.conn.prepare(
@@ -72,7 +89,8 @@ impl History {
     /// URLs whose URL or title contains every word, best first. Each visit adds to a
     /// URL's score, recent visits more than old ones, so pages visited often and
     /// lately come first.
-    pub fn complete(&self, words: &[&str], limit: usize) -> rusqlite::Result<Vec<Entry>> {
+    pub fn complete(&mut self, words: &[&str], limit: usize) -> rusqlite::Result<Vec<Entry>> {
+        self.flush_titles()?;
         let mut sql = String::from(
             "SELECT url, title, MAX(visited_at) AS last,
                SUM(CASE WHEN visited_at > ?1 - 4 * 86400 THEN 100
@@ -123,10 +141,22 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn changing_titles_share_one_update() {
+        let mut h = History::open(Path::new(":memory:")).unwrap();
+        let id = h.add_visit("https://clock.example", "").unwrap();
+        for n in 1..=30 {
+            h.set_title(id, format!("tick {n}"));
+        }
+        assert_eq!(h.conn.total_changes(), 1);
+        assert_eq!(h.search("tick 30", 1).unwrap().len(), 1);
+        assert_eq!(h.conn.total_changes(), 2);
+    }
+
+    #[test]
     fn search_matches_url_or_title_and_escapes_wildcards() {
-        let h = History::open(Path::new(":memory:")).unwrap();
+        let mut h = History::open(Path::new(":memory:")).unwrap();
         let a = h.add_visit("https://example.com/", "").unwrap();
-        h.set_title(a, "Example Domain").unwrap();
+        h.set_title(a, "Example Domain".into());
         h.add_visit("https://rust-lang.org/", "Rust 100%").unwrap();
         h.add_visit("https://example.com/", "Example Domain")
             .unwrap();
@@ -143,7 +173,7 @@ mod tests {
 
     #[test]
     fn complete_needs_every_word_and_ranks_by_visits() {
-        let h = History::open(Path::new(":memory:")).unwrap();
+        let mut h = History::open(Path::new(":memory:")).unwrap();
         let visit = |url: &str, title: &str, age_days: i64| {
             h.conn
                 .execute(
@@ -163,7 +193,7 @@ mod tests {
         visit("https://news.ycombinator.com/", "Hacker News", 1);
         visit("https://example.com/a_b", "100% sure", 2);
 
-        let urls = |words: &[&str]| -> Vec<String> {
+        let mut urls = |words: &[&str]| -> Vec<String> {
             h.complete(words, 10)
                 .unwrap()
                 .into_iter()

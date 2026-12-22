@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use browsing::{LiveSession, SessionEdit};
 #[cfg(target_os = "macos")]
@@ -71,6 +72,7 @@ const INJECT_JS: &str = concat!(
     "const quillActions = ",
     include_str!("../assets/actions.json"),
     ";\n",
+    include_str!("../assets/pip.js"),
     include_str!("../assets/inject.js")
 );
 /// Every action with a name, and its keys: inject.js binds them and the palette lists them.
@@ -80,6 +82,7 @@ const TABSTRIP_HTML: &str = include_str!("../assets/tabstrip.html");
 
 #[derive(Debug)]
 enum UserEvent {
+    SessionSaved,
     Control(control::Command, control::ReplySender),
     Quit,
     /// A set of content-blocking rule lists is ready (see `Browser::load_blocking`).
@@ -135,6 +138,11 @@ enum UserEvent {
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum PageCmd {
     OpenCmdline { new_tab: bool, prefill: bool },
+    VideoPlaying { playing: bool },
+    PipReturn,
+    PipToggle,
+    PipClose,
+    PipEnded,
     NextTab,
     PrevTab,
     GoToTab { number: usize },
@@ -156,6 +164,16 @@ enum PageCmd {
     FindCount(FindCount),
     OpenPalette,
     OpenTabs,
+    AllTabs,
+    PinTab,
+    MuteTab,
+    MoveLeft,
+    MoveRight,
+    SessionMove,
+    SessionDelete,
+    ReloadConfig,
+    DuplicateTab,
+    YankMarkdown,
     Bookmark,
     Unbookmark,
     OpenBookmarks,
@@ -206,12 +224,19 @@ struct Pick {
     action: PickAction,
 }
 
+enum TabTarget {
+    Live(u64),
+    Saved(usize),
+}
+
 enum PickAction {
     EditConfig,
     /// An action of inject.js, by its id in actions.json.
     Run(String),
     Tab(u64),
     Session(Uuid),
+    MoveTo(Uuid, u64),
+    GlobalTab(Uuid, TabTarget),
     /// Loads a bookmark, which Ctrl-D in the list deletes instead.
     Bookmark(String),
     OpenIn(external::App, String),
@@ -469,6 +494,22 @@ fn tab_bounds(window: &Window, strip_shown: bool) -> Rect {
     rect(0.0, top, w, (h - top).max(0.0))
 }
 
+fn pip_bounds(window: &Window) -> Rect {
+    let (w, h) = window_size(window);
+    let width = (w * 0.32)
+        .clamp(260.0, 480.0)
+        .min(w - 32.0)
+        .min((h - STRIP_HEIGHT - 32.0) * 16.0 / 9.0)
+        .max(1.0);
+    let height = width * 9.0 / 16.0;
+    rect(
+        (w - width - 16.0).max(0.0),
+        (h - height - 16.0).max(0.0),
+        width,
+        height,
+    )
+}
+
 fn strip_bounds(window: &Window) -> Rect {
     let (w, _) = window_size(window);
     rect(0.0, 0.0, w, STRIP_HEIGHT)
@@ -686,6 +727,17 @@ fn certificate_view(
 #[cfg(target_os = "linux")]
 use platform::copy_to_clipboard;
 
+fn markdown_link(title: &str, url: &str) -> String {
+    let title = if title.is_empty() { url } else { title };
+    let title = title
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace(['\n', '\r'], " ");
+    let url = url.replace('(', "%28").replace(')', "%29");
+    format!("[{title}]({url})")
+}
+
 #[cfg(target_os = "macos")]
 fn copy_to_clipboard(text: &str) {
     use std::io::Write;
@@ -791,6 +843,9 @@ struct Tab {
     committed_url: String,
     /// Restored but not yet shown: `pending_url` waits until the tab is activated.
     lazy: bool,
+    playing_video: bool,
+    pinned: bool,
+    muted: bool,
     mode: Mode,
     /// History row of the current page, for filling in its title later.
     visit: Option<i64>,
@@ -818,7 +873,8 @@ struct Browser {
     current: LiveSession,
     detached: HashMap<Uuid, LiveSession>,
     next_id: u64,
-    notify_session: Option<u64>,
+    save_due: Option<Instant>,
+    session_until: Option<Instant>,
     strip: WebView,
     /// The strip hides with a single tab unless it has status to show.
     strip_shown: Cell<bool>,
@@ -847,7 +903,8 @@ struct Browser {
     /// The tab to reload once the lists being loaded are in use.
     reload_after_rules: Option<u64>,
     blocking_status: String,
-    search: config::Search,
+    config: config::Config,
+    pip: Option<u64>,
     bookmarks: bookmarks::Bookmarks,
     zoom: zoom::Zoom,
     actions: Vec<Action>,
@@ -868,7 +925,7 @@ impl Browser {
         sessions: session::Store,
         blocklists: Vec<(String, PathBuf)>,
         unblocked: blocking::Allowlist,
-        search: config::Search,
+        config: config::Config,
     ) -> Self {
         #[cfg(target_os = "linux")]
         let container = platform::container(&window);
@@ -933,7 +990,8 @@ impl Browser {
             current: LiveSession::default(),
             detached: HashMap::new(),
             next_id: 1,
-            notify_session: None,
+            save_due: None,
+            session_until: None,
             strip,
             cmdline,
             cmdline_target: None,
@@ -950,7 +1008,8 @@ impl Browser {
             staged_rules: Rc::default(),
             reload_after_rules: None,
             blocking_status: String::new(),
-            search,
+            config,
+            pip: None,
             bookmarks: bookmarks::Bookmarks::load(data_dir().join("bookmarks.json")),
             zoom: zoom::Zoom::load(data_dir().join("zoom.json")),
             actions: serde_json::from_str(ACTIONS_JSON).expect("assets/actions.json"),
@@ -1069,6 +1128,9 @@ impl Browser {
             blank_ready: false,
             committed_url: START_URL.to_string(),
             lazy: false,
+            playing_video: false,
+            pinned: false,
+            muted: false,
             mode: Mode::Normal,
             visit: None,
             load_stats: None,
@@ -1091,7 +1153,7 @@ impl Browser {
         let index = if self.current.tabs.is_empty() {
             0
         } else {
-            self.current.active + 1
+            (self.current.active + 1).max(self.current.pinned_count())
         };
         self.current.tabs.insert(index, tab);
         self.activate(index);
@@ -1121,14 +1183,76 @@ impl Browser {
             let _ = tab.webview.load_url(&url);
         } else {
             tab.pending_url = Some(url);
-            self.save_session();
+            self.schedule_save();
         }
     }
 
     fn open_background_tab(&mut self, url: &str) {
         let tab = self.build_tab(url, self.in_private());
-        self.current.tabs.insert(self.current.active + 1, tab);
+        let index = (self.current.active + 1).max(self.current.pinned_count());
+        self.current.tabs.insert(index, tab);
         self.refresh_chrome();
+    }
+
+    fn raise(&self, view: &WebView) {
+        // Re-adding the view moves it above tabs created after it.
+        #[cfg(target_os = "macos")]
+        {
+            let ns_window = view.ns_window();
+            let _ = view.reparent(&*ns_window as *const _ as *mut _);
+        }
+        #[cfg(target_os = "linux")]
+        let _ = view.reparent(&self.container);
+    }
+
+    fn pip_tab(&self) -> Option<&Tab> {
+        self.current.tabs.iter().find(|t| self.pip == Some(t.id))
+    }
+
+    fn stop_pip(&mut self, pause: bool) {
+        if let Some(tab) = self.pip_tab() {
+            let js = if pause {
+                "window.quillPip?.('close')"
+            } else {
+                "window.quillPip?.('leave')"
+            };
+            platform::run_in_quill_world(&tab.webview.webview(), js);
+            let _ = tab
+                .webview
+                .set_bounds(tab_bounds(&self.window, self.strip_shown.get()));
+        }
+        self.pip = None;
+    }
+
+    fn hide_pip(&mut self, pause: bool) {
+        if let Some(tab) = self.pip_tab() {
+            let _ = tab.webview.set_visible(false);
+        }
+        self.stop_pip(pause);
+    }
+
+    fn switch_pip(&mut self, index: usize) {
+        let next = &self.current.tabs[index];
+        let old = &self.current.tabs[self.current.active];
+        let candidate = if self.pip == Some(next.id)
+            || old.private != next.private
+            || self
+                .pip_tab()
+                .is_some_and(|tab| tab.private != next.private)
+        {
+            None
+        } else if old.id != next.id && old.playing_video && self.config.video.auto_pip {
+            Some(old.id)
+        } else {
+            self.pip
+        };
+        if candidate != self.pip {
+            self.stop_pip(false);
+            self.pip = candidate;
+            if let Some(tab) = self.pip_tab() {
+                platform::run_in_quill_world(&tab.webview.webview(), "window.quillPip?.('enter')");
+            }
+        }
     }
 
     fn activate(&mut self, index: usize) {
@@ -1139,8 +1263,9 @@ impl Browser {
         {
             self.cancel_find();
         }
+        self.switch_pip(index);
         for (i, tab) in self.current.tabs.iter().enumerate() {
-            if i != index {
+            if i != index && self.pip != Some(tab.id) {
                 let _ = tab.webview.set_visible(false);
             }
         }
@@ -1161,6 +1286,11 @@ impl Browser {
         }
         let tab = &self.current.tabs[index];
         let _ = tab.webview.set_visible(true);
+        if let Some(video) = self.pip_tab() {
+            self.raise(&video.webview);
+            let _ = video.webview.set_bounds(pip_bounds(&self.window));
+            let _ = video.webview.set_visible(true);
+        }
         if self.cmdline_target.is_none() {
             let _ = tab.webview.focus();
         }
@@ -1172,6 +1302,9 @@ impl Browser {
         let tab = self.current.tabs.remove(index);
         #[cfg(target_os = "macos")]
         macos::suspend_media(&tab.webview.webview());
+        if self.pip == Some(tab.id) {
+            self.pip = None;
+        }
         // A tab whose first load hasn't started (a lazy restored one) still shows about:blank.
         let url = match tab.pending_url {
             Some(url) => url,
@@ -1316,7 +1449,7 @@ impl Browser {
             String::new()
         };
         let prompt = if new_tab { "tabOpen" } else { "open" };
-        let keys: Vec<&String> = self.search.engines.keys().collect();
+        let keys: Vec<&String> = self.config.search.engines.keys().collect();
         let js = format!(
             "openCmd({}, {}, {})",
             serde_json::to_string(prompt).unwrap(),
@@ -1344,8 +1477,7 @@ impl Browser {
         let mut matches: Vec<(i64, usize)> = Vec::new();
         if text.len() <= MAX_FIND_LEN {
             for (i, pick) in self.picks.iter().enumerate() {
-                let row = format!("{} {}", pick.title, pick.detail);
-                if let Some(score) = fuzzy::score(text, &row) {
+                if let Some(score) = fuzzy::score_row(text, &pick.title, &pick.detail) {
                     matches.push((score, i));
                 }
             }
@@ -1362,7 +1494,7 @@ impl Browser {
             .map(|&(_, i)| {
                 let pick = &self.picks[i];
                 let color = match pick.action {
-                    PickAction::Session(id) => self.sessions.data.sessions.iter().find(|s| s.id == id).map(|s| &s.color),
+                    PickAction::Session(id) | PickAction::MoveTo(id, _) | PickAction::GlobalTab(id, _) => self.sessions.data.sessions.iter().find(|s| s.id == id).map(|s| &s.color),
                     _ => None,
                 };
                 serde_json::json!({ "pick": i, "kind": pick.kind, "title": pick.title, "url": pick.detail, "color": color })
@@ -1372,7 +1504,7 @@ impl Browser {
 
     fn edit_config(&self) {
         match config::edit(&data_dir().join("config.toml")) {
-            Ok(()) => self.note("restart quill to apply config changes"),
+            Ok(()) => self.note("SPC R to reload config"),
             Err(e) => {
                 eprintln!("quill: cannot edit config: {e}");
                 self.note("could not open config.toml in a text editor");
@@ -1490,6 +1622,8 @@ impl Browser {
                 );
             }
             PickAction::Session(id) => self.switch_session(id),
+            PickAction::GlobalTab(id, target) => self.focus_global(id, target),
+            PickAction::MoveTo(id, tab) => self.move_to_session(id, tab),
             PickAction::Tab(tab) => {
                 if let Some(index) = self.index_of(tab) {
                     self.activate(index);
@@ -1695,14 +1829,7 @@ impl Browser {
         self.cancel_find();
         self.cmdline_target = Some(target);
         self.cmdline_rows = 0;
-        // Re-adding the view moves it above tabs created after it.
-        #[cfg(target_os = "macos")]
-        {
-            let ns_window = self.cmdline.ns_window();
-            let _ = self.cmdline.reparent(&*ns_window as *const _ as *mut _);
-        }
-        #[cfg(target_os = "linux")]
-        let _ = self.cmdline.reparent(&self.container);
+        self.raise(&self.cmdline);
         let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window, 0));
         let _ = self.cmdline.set_visible(true);
         let _ = self.cmdline.focus();
@@ -1807,19 +1934,33 @@ impl Browser {
         let _ = self.current.tabs[self.current.active].webview.focus();
     }
 
+    fn tab_changed(&mut self, id: u64) {
+        if self.index_of(id).is_some() {
+            self.refresh_chrome();
+        } else {
+            self.schedule_save();
+        }
+    }
+
+    fn schedule_save(&mut self) {
+        // Bound the loss window even if a page continuously updates its title.
+        self.save_due
+            .get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
+    }
+
     fn refresh_chrome(&mut self) {
         let label = |t: &Tab| {
-            if t.title.is_empty() {
-                t.url.clone()
-            } else {
-                t.title.clone()
-            }
+            let title = if t.title.is_empty() { &t.url } else { &t.title };
+            let pin = if t.pinned { "📌 " } else { "" };
+            let mute = if t.muted { "🔇 " } else { "" };
+            format!("{pin}{mute}{title}")
         };
         let active = &self.current.tabs[self.current.active];
         let unblocked =
             blocking::site_of(&active.committed_url).is_some_and(|s| self.unblocked.covers(&s));
         let named = self.sessions.data.active();
-        let show_session = self.sessions.data.sessions.len() > 1
+        let show_session = self.session_until.is_some()
+            || self.sessions.data.sessions.len() > 1
             || named.name != "Default"
             || named.color != "#80b5ff";
         let prefix = if show_session {
@@ -1877,30 +2018,36 @@ impl Browser {
             || !self.download_status.is_empty();
         if show != self.strip_shown.get() {
             self.strip_shown.set(show);
-            let _ = self.strip.set_visible(show);
+            let _ = self.strip.set_visible(show || self.session_until.is_some());
             self.relayout();
         }
-        self.save_session();
+        self.schedule_save();
     }
 
     /// Restored tabs other than the active one load only when first shown.
     fn restore(&mut self, saved: session::Session) {
-        let mut active = 0;
+        self.current = self.lazy_session(saved);
+        if !self.current.tabs.is_empty() {
+            self.activate(self.current.active);
+        }
+    }
+
+    fn lazy_session(&mut self, saved: session::Session) -> LiveSession {
+        let mut live = LiveSession::default();
         for (i, saved_tab) in saved.tabs.into_iter().enumerate() {
             if !is_allowed_url(&saved_tab.url) {
                 continue;
             }
             if i <= saved.active {
-                active = self.current.tabs.len();
+                live.active = live.tabs.len();
             }
             let mut tab = self.build_tab(&saved_tab.url, false);
             tab.title = saved_tab.title;
             tab.lazy = true;
-            self.current.tabs.push(tab);
+            tab.pinned = saved_tab.pinned;
+            live.tabs.push(tab);
         }
-        if !self.current.tabs.is_empty() {
-            self.activate(active.min(self.current.tabs.len() - 1));
-        }
+        live
     }
 
     fn update_download_status(&mut self) {
@@ -1924,7 +2071,11 @@ impl Browser {
     fn relayout(&self) {
         let bounds = tab_bounds(&self.window, self.strip_shown.get());
         for tab in self.all_tabs() {
-            let _ = tab.webview.set_bounds(bounds);
+            let _ = tab.webview.set_bounds(if self.pip == Some(tab.id) {
+                pip_bounds(&self.window)
+            } else {
+                bounds
+            });
         }
         let _ = self.strip.set_bounds(strip_bounds(&self.window));
         let _ = self
@@ -1950,7 +2101,7 @@ impl Browser {
                 if url.len() > MAX_URL_LEN {
                     return Reply::err("url too long");
                 }
-                let Some(url) = resolve_input(&url, &self.search) else {
+                let Some(url) = resolve_input(&url, &self.config.search) else {
                     return Reply::err("refused or empty url");
                 };
                 if new_tab {
@@ -1965,7 +2116,7 @@ impl Browser {
                     .iter()
                     .enumerate()
                     .map(|(i, t)| {
-                        json!({ "id": t.id, "title": t.title, "url": t.url, "active": i == self.current.active, "private": t.private })
+                        json!({ "id": t.id, "title": t.title, "url": t.url, "active": i == self.current.active, "private": t.private, "pinned": t.pinned, "muted": t.muted })
                     })
                     .collect(),
             )),
@@ -2012,6 +2163,12 @@ impl Browser {
     /// Returns false when the browser should quit.
     fn handle(&mut self, event: UserEvent) -> bool {
         match event {
+            UserEvent::SessionSaved => {
+                if let Err(e) = self.sessions.finish() {
+                    eprintln!("quill: cannot save sessions: {e}");
+                    self.note("could not save sessions");
+                }
+            }
             UserEvent::Menu(id) => match id.as_str() {
                 "edit_config" => self.edit_config(),
                 "new_tab" => self.open_cmdline(true, false),
@@ -2047,14 +2204,55 @@ impl Browser {
                     }
                     return true;
                 }
-                // Background tabs don't get to drive the browser.
+                if let Ok(PageCmd::VideoPlaying { playing }) = cmd {
+                    if let Some(t) = self.live_tab(tab) {
+                        t.playing_video = playing;
+                    }
+                    return true;
+                }
                 let index = self.current.active;
-                if self.current.tabs[index].id != tab {
+                // The floating tab only gets to control its own video.
+                if self.current.tabs[index].id != tab
+                    && !(self.pip == Some(tab)
+                        && matches!(
+                            cmd,
+                            Ok(PageCmd::PipReturn
+                                | PageCmd::PipToggle
+                                | PageCmd::PipClose
+                                | PageCmd::PipEnded)
+                        ))
+                {
                     return true;
                 }
                 let webview = &self.current.tabs[index].webview;
                 match cmd {
-                    Ok(PageCmd::Mode { .. }) => {}
+                    Ok(PageCmd::Mode { .. } | PageCmd::VideoPlaying { .. }) => {}
+                    Ok(PageCmd::PipEnded) => {
+                        if self.pip == Some(tab) {
+                            self.hide_pip(false);
+                        }
+                    }
+                    Ok(action @ (PageCmd::PipReturn | PageCmd::PipToggle | PageCmd::PipClose)) => {
+                        let Some(i) = self.pip.and_then(|id| self.index_of(id)) else {
+                            self.note("no floating video");
+                            return true;
+                        };
+                        if matches!(action, PageCmd::PipReturn) {
+                            self.activate(i);
+                        } else {
+                            if matches!(action, PageCmd::PipClose) {
+                                self.hide_pip(true);
+                            } else {
+                                platform::run_in_quill_world(
+                                    &self.current.tabs[i].webview.webview(),
+                                    "window.quillPip?.('toggle')",
+                                );
+                            }
+                            if self.cmdline_target.is_none() {
+                                let _ = self.current.tabs[index].webview.focus();
+                            }
+                        }
+                    }
                     Ok(PageCmd::Back) => {
                         let _ = webview.go_back();
                     }
@@ -2119,7 +2317,47 @@ impl Browser {
                     }
                     Ok(PageCmd::ShowUsage) => self.show_usage(),
                     Ok(PageCmd::OpenPrivate) => self.open_private(),
-                    Ok(PageCmd::Sessions) => self.open_sessions(),
+                    Ok(PageCmd::Sessions) => self.open_sessions(false),
+                    Ok(PageCmd::AllTabs) => self.open_global_tabs(),
+                    Ok(PageCmd::SessionMove) => self.open_sessions(true),
+                    Ok(PageCmd::SessionDelete) => {
+                        self.edit_session(SessionEdit::Delete(self.sessions.data.active))
+                    }
+                    Ok(PageCmd::PinTab) => self.pin_tab(),
+                    Ok(PageCmd::MoveLeft) => self.move_tab(-1),
+                    Ok(PageCmd::MoveRight) => self.move_tab(1),
+                    Ok(PageCmd::MuteTab) => {
+                        let tab = &mut self.current.tabs[index];
+                        tab.muted = !tab.muted;
+                        platform::set_muted(&tab.webview.webview(), tab.muted);
+                        self.refresh_chrome();
+                    }
+                    Ok(PageCmd::DuplicateTab) => {
+                        let url = self.active_url();
+                        if is_allowed_url(&url) {
+                            self.open_tab(&url, self.in_private());
+                        }
+                    }
+                    Ok(PageCmd::YankMarkdown) => {
+                        let url = self.active_url();
+                        copy_to_clipboard(&markdown_link(&self.current.tabs[index].title, &url));
+                        self.note("copied Markdown link");
+                    }
+                    Ok(PageCmd::ReloadConfig) => {
+                        match config::reload(&data_dir().join("config.toml")) {
+                            Ok(config) => {
+                                if !config.video.auto_pip {
+                                    self.hide_pip(false);
+                                }
+                                self.config = config;
+                                self.note("config reloaded");
+                            }
+                            Err(e) => {
+                                eprintln!("quill: cannot reload config: {e}");
+                                self.note("cannot reload config.toml · previous settings kept");
+                            }
+                        }
+                    }
                     Ok(PageCmd::SessionNew) => self.edit_session(SessionEdit::New),
                     Ok(PageCmd::SessionRename) => self.edit_session(SessionEdit::Rename),
                     Ok(PageCmd::SessionColor) => self.edit_session(SessionEdit::Color),
@@ -2180,7 +2418,7 @@ impl Browser {
                                 .map(|b| b.url.clone())
                                 .filter(|url| is_allowed_url(url));
                             if let Some(url) =
-                                quickmark.or_else(|| resolve_input(&text, &self.search))
+                                quickmark.or_else(|| resolve_input(&text, &self.config.search))
                             {
                                 if new_tab {
                                     self.open_tab(&url, self.in_private());
@@ -2252,17 +2490,20 @@ impl Browser {
                     // that blank belongs to no page, so keep it out of history.
                     if let Some(visit) = t.visit
                         && !title.is_empty()
-                        && let Err(e) = self.history.set_title(visit, &title)
                     {
-                        eprintln!("{APP_NAME}: history: {e}");
+                        self.history.set_title(visit, title);
                     }
-                    self.refresh_chrome();
+                    self.tab_changed(tab);
                 }
             }
             UserEvent::Committed { tab, url } => {
+                if self.pip == Some(tab) {
+                    self.hide_pip(false);
+                }
                 let saved = blocking::site_of(&url).map_or(1.0, |s| self.zoom.level(&s));
                 if let Some(t) = self.live_tab(tab) {
                     let _ = t.webview.zoom(t.zoom.unwrap_or(saved));
+                    t.playing_video = false;
                     t.committed_url = url.clone();
                     t.visit = None;
                     t.load_stats = None;
@@ -2339,7 +2580,8 @@ impl Browser {
                         && tab.url != url
                     {
                         tab.url = url;
-                        self.refresh_chrome();
+                        let id = tab.id;
+                        self.tab_changed(id);
                     }
                 }
             }
@@ -2376,20 +2618,20 @@ impl Browser {
                         return true;
                     }
                     tab.url = url;
+                    // Back/forward cache restores don't rerun document-start scripts.
+                    #[cfg(target_os = "macos")]
+                    platform::run_in_quill_world(
+                        &tab.webview.webview(),
+                        &format!("window.quillMute?.({})", tab.muted),
+                    );
                     // WebKit can report the title before the commit, so set it again here.
                     let (id, visit, title) = (tab.id, tab.visit, tab.title.clone());
                     if let Some(visit) = visit
                         && !title.is_empty()
-                        && let Err(e) = self.history.set_title(visit, &title)
                     {
-                        eprintln!("{APP_NAME}: history: {e}");
+                        self.history.set_title(visit, title);
                     }
-                    self.refresh_chrome();
-                    if self.notify_session == Some(id)
-                        && self.current.tabs[self.current.active].id == id
-                    {
-                        self.announce_session();
-                    }
+                    self.tab_changed(id);
                 }
             }
         }
@@ -2452,13 +2694,13 @@ fn main() {
     let saved = sessions.data.active().session.clone();
     let unblocked = blocking::Allowlist::load(data_dir.join("unblocked-sites.txt"));
     let blocklists = blocking::lists(&data_dir);
-    let search = config::load(&data_dir.join("config.toml"));
+    let config = config::load(&data_dir.join("config.toml"));
     let mut browser = Browser::new(
-        window, proxy, history, sessions, blocklists, unblocked, search,
+        window, proxy, history, sessions, blocklists, unblocked, config,
     );
     browser.load_blocking();
     browser.restore(saved);
-    match arg_url(&browser.search) {
+    match arg_url(&browser.config.search) {
         Some(url) => browser.open_tab(&url, false),
         None if browser.current.tabs.is_empty() => browser.open_tab(START_URL, false),
         None => {}
@@ -2512,9 +2754,30 @@ fn main() {
             Event::UserEvent(event) => b.handle(event),
             _ => true,
         };
+        let now = Instant::now();
+        if (!keep_running || b.save_due.is_some_and(|end| now >= end))
+            && let Err(e) = b.history.flush_titles()
+        {
+            eprintln!("quill: history: {e}");
+        }
         if !keep_running {
+            b.save_session();
             browser = None;
             *control_flow = ControlFlow::Exit;
+            return;
+        }
+        if b.session_until.is_some_and(|end| now >= end) {
+            b.session_until = None;
+            if !b.strip_shown.get() {
+                let _ = b.strip.set_visible(false);
+            }
+            b.refresh_chrome();
+        }
+        if b.save_due.is_some_and(|end| now >= end) {
+            b.autosave();
+        }
+        if let Some(next) = b.save_due.into_iter().chain(b.session_until).min() {
+            *control_flow = ControlFlow::WaitUntil(next);
         }
     });
 }
@@ -2523,8 +2786,8 @@ fn main() {
 mod tests {
     use super::{
         ACTIONS_JSON, Action, FindCount, MAX_REDIRECT_URL, PageCmd, certificate_view, cookie_names,
-        find_label, headers_view, key_name, load_stats_label, matches_words, navigation_verdict,
-        redirects_view, resolve_input,
+        find_label, headers_view, key_name, load_stats_label, markdown_link, matches_words,
+        navigation_verdict, redirects_view, resolve_input,
     };
     use crate::config::{Search, tests::example};
     use crate::platform::{self, Target, Verdict, parses_as_url};
@@ -2554,6 +2817,14 @@ mod tests {
         let keys: Vec<&String> = actions.iter().flat_map(|a| &a.keys).collect();
         let unique: std::collections::HashSet<_> = keys.iter().collect();
         assert_eq!(keys.len(), unique.len());
+        for key in &keys {
+            assert!(
+                !keys
+                    .iter()
+                    .any(|other| other != key && other.starts_with(key.as_str())),
+                "unreachable binding after {key}"
+            );
+        }
         assert!(actions.iter().all(|a| !a.desc.is_empty()));
         // Each command the table sends is one Rust takes.
         for cmd in table.split("cmd: \"").skip(1) {
@@ -2595,6 +2866,18 @@ mod tests {
             None
         );
         assert!(serde_json::from_str::<PageCmd>(r#"{"cmd":"load_stats","load":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn markdown_link_escapes_title_and_balances_url() {
+        assert_eq!(
+            markdown_link("A [draft]\nB", "https://example.org/a)b"),
+            r"[A \[draft\] B](https://example.org/a%29b)"
+        );
+        assert_eq!(
+            markdown_link("", "https://example.org"),
+            "[https://example.org](https://example.org)"
+        );
     }
 
     #[test]

@@ -15,22 +15,26 @@ const GAP_EXTEND: i64 = 1;
 /// in a long text never outweighs how well it matches.
 const MAX_LATE: i64 = 4;
 /// Scores are scaled by this before the text length is subtracted, which keeps
-/// the length a tie-break only; it must exceed MAX_TEXT.
-const TIE: i64 = 512;
+/// the length a tie-break only; it must exceed the combined row length.
+const TIE: i64 = 1024;
 
-/// How well `query` matches `text`, higher is better; None when it doesn't match.
+/// How well `query` matches a row, higher is better; None when it doesn't match.
 ///
 /// Every whitespace-separated word of the query must be a case-insensitive
 /// subsequence of the text, and the score is the sum of the best alignment of
-/// each. Only the first 256 chars of the text and the first 64 of each word are
+/// each. Only the first 256 chars of each field and the first 64 of each word are
 /// considered, so a word found only further into the text does not match.
 /// Scores are only meaningful against each other for the same query, and a
 /// match with long gaps can score below zero.
-pub fn score(query: &str, text: &str) -> Option<i64> {
+pub fn score_row(query: &str, title: &str, detail: &str) -> Option<i64> {
     if query.trim().is_empty() {
         return Some(0);
     }
-    let chars: Vec<char> = text.chars().take(MAX_TEXT).collect();
+    let mut chars: Vec<_> = title.chars().take(MAX_TEXT).collect();
+    if !detail.is_empty() {
+        chars.push(' ');
+        chars.extend(detail.chars().take(MAX_TEXT));
+    }
     let folded: Vec<char> = chars.iter().map(|&c| fold(c)).collect();
     let bonus: Vec<i64> = (0..chars.len()).map(|at| bonus(&chars, at)).collect();
     let mut total = 0;
@@ -93,7 +97,9 @@ fn word_score(word: &str, text: &[char], bonus: &[i64]) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    fn score(query: &str, text: &str) -> Option<i64> {
+        super::score_row(query, text, "")
+    }
 
     #[test]
     fn text_without_the_query_does_not_match() {
@@ -172,6 +178,12 @@ mod tests {
         assert!(score("日本", "日本語のページ").is_some());
         assert_eq!(score("é", "日本語のページ"), None);
         assert!(score("i", "İstanbul ǅ ß").is_some());
+    }
+
+    #[test]
+    fn long_title_does_not_hide_the_url() {
+        let title = format!("Work · {}", "長".repeat(300));
+        assert!(super::score_row("work example", &title, "https://example.org").is_some());
     }
 
     #[test]

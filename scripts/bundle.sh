@@ -77,6 +77,7 @@ if [[ ${1:-} == release ]]; then
 fi
 plutil -lint -s $APP/Contents/Info.plist
 codesign --force --sign - $APP
+scripts/check-size.sh $APP/Contents/MacOS/quill
 echo "built $APP"
 
 [[ ${1:-} == install ]] || exit 0

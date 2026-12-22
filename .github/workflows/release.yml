@@ -111,6 +111,7 @@ jobs:
             codesign --force --options runtime --timestamp --sign "$identity" "$item"
           done
           codesign --verify --deep --strict --verbose=2 "$APP"
+          test "$(wc -c < "$APP/Contents/MacOS/quill")" -lt 8000000
           info=$(codesign --display --verbose=4 "$APP" 2>&1)
           grep -Fxq "TeamIdentifier=$TEAM_ID" <<< "$info"
           grep -q '^Authority=Developer ID Application:' <<< "$info"

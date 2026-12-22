@@ -12,6 +12,7 @@ mkdir -p "$out"
 cargo build --release --locked
 install -Dm755 target/release/quill "$app/usr/bin/quill"
 strip "$app/usr/bin/quill"
+scripts/check-size.sh "$app/usr/bin/quill"
 install -Dm644 packaging/linux/quill.desktop "$app/usr/share/applications/quill.desktop"
 install -Dm644 raycast/assets/icon.png "$app/usr/share/icons/hicolor/512x512/apps/quill.png"
 scripts/fetch-blocklists.sh "$app/usr/share/quill/blocklists"
