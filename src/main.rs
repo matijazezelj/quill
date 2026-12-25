@@ -2620,10 +2620,12 @@ impl Browser {
                     tab.url = url;
                     // Back/forward cache restores don't rerun document-start scripts.
                     #[cfg(target_os = "macos")]
-                    platform::run_in_quill_world(
-                        &tab.webview.webview(),
-                        &format!("window.quillMute?.({})", tab.muted),
-                    );
+                    if !macos::supports_native_mute(&tab.webview.webview()) {
+                        platform::run_in_quill_world(
+                            &tab.webview.webview(),
+                            &format!("window.quillMute?.({})", tab.muted),
+                        );
+                    }
                     // WebKit can report the title before the commit, so set it again here.
                     let (id, visit, title) = (tab.id, tab.visit, tab.title.clone());
                     if let Some(visit) = visit

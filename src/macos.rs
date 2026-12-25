@@ -562,7 +562,27 @@ pub fn allow_pinch_zoom(web_view: &WKWebView) {
     unsafe { web_view.setAllowsMagnification(true) };
 }
 
+pub fn supports_native_mute(web_view: &WKWebView) -> bool {
+    // SAFETY: check both private WKWebView selectors before using them on
+    // the main thread. _WKMediaMutedState is NSUInteger. Preserve capture flags.
+    unsafe {
+        let getter: bool = msg_send![web_view, respondsToSelector: objc2::sel!(_mediaMutedState)];
+        let setter: bool = msg_send![web_view, respondsToSelector: objc2::sel!(_setPageMuted:)];
+        getter && setter
+    }
+}
+
 pub fn set_muted(web_view: &WKWebView, muted: bool) {
+    if supports_native_mute(web_view) {
+        // SAFETY: selectors and types checked above.
+        unsafe {
+            const AUDIO: usize = 1;
+            let state: usize = msg_send![web_view, _mediaMutedState];
+            let next = if muted { state | AUDIO } else { state & !AUDIO };
+            let _: () = msg_send![web_view, _setPageMuted: next];
+            return;
+        }
+    }
     let mtm = MainThreadMarker::new().expect("mute off the main thread");
     let source = NSString::from_str("window.quillMute(true)");
     // SAFETY: this controller belongs to this tab alone. WebKit only supports
