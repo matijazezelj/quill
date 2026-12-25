@@ -9,7 +9,8 @@ export default function Command() {
 
   async function load() {
     try {
-      setTabs(await request<Tab[]>("list_tabs"));
+      const open = await request<Tab[]>("list_tabs");
+      setTabs(open.filter((tab) => !tab.private));
       setError(undefined);
     } catch (e) {
       setError(e as Error);

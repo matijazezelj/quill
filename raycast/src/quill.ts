@@ -11,7 +11,7 @@ export class NotRunningError extends Error {
   }
 }
 
-export type Tab = { id: number; title: string; url: string; active: boolean };
+export type Tab = { id: number; title: string; url: string; active: boolean; private: boolean };
 export type HistoryEntry = { url: string; title: string; visited_at: number };
 
 let nextId = 1;
