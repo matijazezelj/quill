@@ -688,40 +688,53 @@
       query === query.toLowerCase() ? "gi" : "g",
     );
 
-  // [start, end] of each match in text.
-  const matchSpans = (text, pattern) => [...text.matchAll(pattern)].map((m) => [m.index, m.index + m[0].length]);
-
-  const textShown = (node) => {
-    const el = node.parentElement;
-    if (!el || getComputedStyle(el).visibility !== "visible") return false;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    return range.getClientRects().length > 0;
-  };
-
-  // Each text node on its own: a match across elements ("a<b>b</b>") isn't found.
+  // Keep the text offsets of each inline run so a match can start and
+  // end in different nodes without changing the page's DOM.
   const search = (query) => {
     const pattern = findPattern(query);
     const ranges = [];
     let capped = false;
-    if (document.body) {
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      for (let node; !capped && (node = walker.nextNode()); ) {
-        if (HIDDEN_TEXT.has(node.parentNode.nodeName.toUpperCase())) continue;
-        const spans = matchSpans(node.data, pattern);
-        if (!spans.length || !textShown(node)) continue;
-        for (const [start, end] of spans) {
-          if (ranges.length === FIND_MAX) {
-            capped = true;
-            break;
-          }
-          const range = document.createRange();
-          range.setStart(node, start);
-          range.setEnd(node, end);
-          ranges.push(range);
+    let text = "";
+    const parts = [];
+    const flush = () => {
+      let i = 0;
+      for (const match of text.matchAll(pattern)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        while (parts[i].end <= start) i++;
+        const first = parts[i];
+        while (parts[i].end < end) i++;
+        const last = parts[i];
+        const range = document.createRange();
+        range.setStart(first.node, start - first.start);
+        range.setEnd(last.node, end - last.start);
+        if (!range.getClientRects().length) continue;
+        if (ranges.length === FIND_MAX) {
+          capped = true;
+          return;
+        }
+        ranges.push(range);
+      }
+      parts.length = 0;
+      text = "";
+    };
+    const visit = (el) => {
+      if (HIDDEN_TEXT.has(el.nodeName.toUpperCase())) return;
+      const style = getComputedStyle(el);
+      if (style.display === "none") return;
+      const boundary = el.tagName === "BR" || !["inline", "contents"].includes(style.display);
+      if (boundary && text) flush();
+      for (let node = el.firstChild; node && !capped; node = node.nextSibling) {
+        if (node.nodeType === Node.ELEMENT_NODE) visit(node);
+        else if (node.nodeType === Node.TEXT_NODE && node.length && style.visibility === "visible") {
+          parts.push({ node, start: text.length, end: text.length + node.length });
+          text += node.data;
         }
       }
-    }
+      if (boundary && text && !capped) flush();
+    };
+    if (document.body) visit(document.body);
+    if (!capped) flush();
     // Start at the first match not above the viewport, so typing doesn't jump to the top.
     const index = Math.max(0, ranges.findIndex((r) => r.getBoundingClientRect().bottom > 0));
     return { query, ranges, index, capped };

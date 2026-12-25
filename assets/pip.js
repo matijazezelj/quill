@@ -129,13 +129,18 @@
     if (action === "enter") return enter(playing);
     if (!floating) return;
     const { video } = floating;
-    if (action === "toggle") {
-      if (video.paused) video.play().catch(() => send("pip_return"));
+    // Twitch's clip feed immediately reverses pause() unless its own
+    // playback state changes too.
+    const clip = location.hostname === "www.twitch.tv" &&
+      video.closest('[data-a-player-type="clips-viewing"]');
+    const buttons = clip && document.querySelectorAll('button[data-a-target="clip-feed-playback-button"]');
+    const button = buttons?.length === 1 && buttons[0];
+    if (action === "toggle" || (action === "close" && !video.paused)) {
+      if (button) button.click();
+      else if (video.paused) video.play().catch(() => send("pip_return"));
       else video.pause();
-    } else {
-      if (action === "close") video.pause();
-      leave();
     }
+    if (action !== "toggle") leave();
   };
   window.addEventListener("pagehide", () => { track(null); leave(); });
 })();
