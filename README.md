@@ -2,9 +2,9 @@
 
 A minimal, keyboard-driven browser for macOS (Apple Silicon) and Linux, built on wry/tao (WKWebView on macOS, WebKitGTK on Linux).
 
-[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.6.0](https://github.com/matijazezelj/quill/releases/tag/v0.6.0)
+[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.6.1](https://github.com/matijazezelj/quill/releases/tag/v0.6.1)
 
-**New in 0.6.0** — Keep video floating while you browse and press `SPC A` to find tabs across sessions. In our [five-tab Mac benchmark](https://github.com/matijazezelj/quill/releases/tag/v0.6.0), median tab-switch response dropped from 11.43 ms to 4.13 ms.
+**New in 0.6.1** — Find words across inline formatting, pause Twitch clips in the floating player, and mute embedded audio on macOS. The updated Raycast extension hides private tabs from Search Tabs.
 
 ![Three tabs with yellow link hints on the Rust homepage](docs/screenshots/hints.png)
 
@@ -16,7 +16,7 @@ On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap]
 
 The cask and Mac ZIP both install the same Developer ID signed app, notarised by Apple. See the [release notes](https://github.com/matijazezelj/quill/releases/latest) for first-launch instructions.
 
-**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.6.0-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
+**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.6.1-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
 
 ## Build and run
 
@@ -41,14 +41,14 @@ Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser
 
 ## Linux
 
-Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.6.0, run the matching command in the download folder.
+Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.6.1, run the matching command in the download folder.
 
 | Format | Install or run |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./quill_0.6.0-1_amd64.deb` |
-| Fedora | `sudo dnf install ./quill-0.6.0-1.x86_64.rpm` |
-| Arch | `sudo pacman -U ./quill-0.6.0-1-x86_64.pkg.tar.zst` |
-| AppImage | `chmod +x quill-0.6.0-x86_64.AppImage && ./quill-0.6.0-x86_64.AppImage` |
+| Ubuntu / Debian | `sudo apt install ./quill_0.6.1-1_amd64.deb` |
+| Fedora | `sudo dnf install ./quill-0.6.1-1.x86_64.rpm` |
+| Arch | `sudo pacman -U ./quill-0.6.1-1-x86_64.pkg.tar.zst` |
+| AppImage | `chmod +x quill-0.6.1-x86_64.AppImage && ./quill-0.6.1-x86_64.AppImage` |
 
 All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+) and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
 
@@ -56,7 +56,7 @@ To build from source instead, install Rust, Bash, curl, Python 3 and the develop
 
     scripts/install-linux.sh     # release build into ~/.local/bin, launcher entry, icon, block lists
 
-The native packages and source installer add a launcher. Its entry (`quill.desktop`) registers quill for http and https, so it can be made the default browser (`xdg-settings set default-web-browser quill.desktop`). While quill runs, a second `quill <url>` hands the URL to it over the control socket, where it opens in a new tab, and exits. Arguments that start with `-` are ignored, so a launcher's options for other browsers (such as `--incognito`) aren't searched as text; quill has no private mode.
+The native packages and source installer add a launcher. Its entry (`quill.desktop`) registers quill for http and https, so it can be made the default browser (`xdg-settings set default-web-browser quill.desktop`). While quill runs, a second `quill <url>` hands the URL to it over the control socket, where it opens in a new tab, and exits. Arguments that start with `-` are ignored, so a launcher's options for other browsers (such as `--incognito`) aren't searched as text. Use `SPC p` inside quill to open a private tab.
 
 Everything in this README applies, with these differences:
 
@@ -81,7 +81,7 @@ Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `
 
 For a hotfix, Cargo version `X.Y.Z+N` maps to release `X.Y.Z.N`. Pushing the tag `v$(scripts/version.sh)` runs `.github/workflows/release.yml`: it builds the macOS ZIP and Linux packages in read-only jobs. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
-    gh attestation verify quill-0.6.0-macos-arm64.zip -R matijazezelj/quill
+    gh attestation verify quill-0.6.1-macos-arm64.zip -R matijazezelj/quill
 
 Starting with 0.3.2, a separate macOS job checks the build digest, signs Sparkle and quill with Developer ID, submits the app to Apple for notarisation and staples the ticket. Sparkle signs the final ZIP. A signing or notarisation failure blocks publication.
 
@@ -274,7 +274,7 @@ This works with standard HTML video in the main page. Embedded frames and custom
 
 ## Session
 
-Pinned tabs stay on the left. Pinning changes the order and leaves the usual close shortcuts available. Mute lasts for the life of a tab. On Linux it silences the web view. On macOS muting starts at document creation and covers audio and video elements in the main document. Embedded players and Web Audio can still be audible.
+Pinned tabs stay on the left. Pinning changes the order and leaves the usual close shortcuts available. Muting lasts for the life of a tab and covers the whole web view, including embedded players and Web Audio. On macOS this uses a private WebKit API. If it is unavailable, only audio and video elements in the main document are muted.
 
 `SPC A` activates the selected tab directly, loading only that tab when opening a saved session. `SPC s m` moves the live page, including unsaved edits, and leaves you in the source session. The moved tab will be active when you switch to its destination. Moving a tab into a saved session leaves the other pages unopened. `SPC s d` closes every tab in the current session, including private tabs, after you type its name and press Enter. Escape cancels. The last session cannot be deleted.
 
@@ -343,7 +343,7 @@ In `raycast/`: TypeScript on `@raycast/api`, talking to the control socket with 
 | Command | What it does |
 |---|---|
 | Open URL | Argument or form (URL or search, "New tab" on by default); opens in quill and brings that tab to the front |
-| Search Tabs | Lists open tabs. Enter switches to the tab, ⌘⌫ closes it |
+| Search Tabs | Lists regular tabs in the current session. Private tabs stay hidden. Enter switches to the tab, ⌘⌫ closes it |
 | Search History | Searches history as you type. Enter opens the page in a new tab |
 
 When quill isn't running the commands say so instead of failing.
@@ -382,7 +382,7 @@ npm run lint
 
 ## Known limitations
 
-- Find in page (`/`) searches the main document only: not iframes (even same-origin ones) or shadow roots. A match split across elements, such as `nee<b>dle</b>`, isn't found.
+- Find in page (`/`) searches the main document only: not iframes (even same-origin ones) or shadow roots. Matches can span inline formatting such as `nee<b>dle</b>`, but stop at block boundaries and line breaks.
 - Hints don't reach into cross-origin iframes: their DOM can't be read from the main frame, and inject.js isn't injected into frames. While focus is in one, the title shows `[iframe]` and keys go to the frame; click the page to get them back.
 - `gh` shows the headers of the response quill saw when the page loaded; they're kept in memory only. A page restored from WebKit's back/forward cache has none until you reload it.
 - `gr` lists URLs only: WebKit doesn't tell the app each hop's status code (301, 302…). Only server redirects of the main frame are recorded, not client-side ones (meta refresh, `location =` in a script). The chain is that of the load quill saw and is kept in memory only: a page restored from the back/forward cache has none, and a reload loads the final URL directly, so the earlier hops are gone.
