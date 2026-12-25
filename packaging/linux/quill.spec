@@ -10,6 +10,7 @@ URL: https://github.com/matijazezelj/quill
 Requires: webkit2gtk4.1 >= 2.40
 Requires: gtk3
 Requires: gstreamer1-plugins-good
+Requires: libfido2
 
 %description
 A minimal keyboard-driven browser with link hints and content blocking.

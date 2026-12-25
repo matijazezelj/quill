@@ -14,6 +14,8 @@ mod macos;
 mod session;
 mod usage;
 mod web;
+#[cfg(target_os = "linux")]
+mod webauthn;
 mod zoom;
 
 #[cfg(target_os = "linux")]
@@ -77,6 +79,11 @@ const INJECT_JS: &str = concat!(
 );
 /// Every action with a name, and its keys: inject.js binds them and the palette lists them.
 const ACTIONS_JSON: &str = include_str!("../assets/actions.json");
+/// `navigator.credentials` for pages, and what connects it to quill.
+#[cfg(target_os = "linux")]
+const WEBAUTHN_JS: &str = include_str!("../assets/webauthn.js");
+#[cfg(target_os = "linux")]
+const WEBAUTHN_BRIDGE_JS: &str = include_str!("../assets/webauthn-bridge.js");
 const CMDLINE_HTML: &str = include_str!("../assets/cmdline.html");
 const TABSTRIP_HTML: &str = include_str!("../assets/tabstrip.html");
 
@@ -130,6 +137,12 @@ enum UserEvent {
         tab: u64,
         rows: Vec<(&'static str, String)>,
     },
+    /// A step of the security key request with this token.
+    #[cfg(target_os = "linux")]
+    Key {
+        token: u64,
+        step: webauthn::Progress,
+    },
 }
 
 // Page messages come from untrusted page JS: anything that doesn't parse into
@@ -137,15 +150,22 @@ enum UserEvent {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum PageCmd {
-    OpenCmdline { new_tab: bool, prefill: bool },
-    VideoPlaying { playing: bool },
+    OpenCmdline {
+        new_tab: bool,
+        prefill: bool,
+    },
+    VideoPlaying {
+        playing: bool,
+    },
     PipReturn,
     PipToggle,
     PipClose,
     PipEnded,
     NextTab,
     PrevTab,
-    GoToTab { number: usize },
+    GoToTab {
+        number: usize,
+    },
     LastTab,
     CloseTab,
     ReopenTab,
@@ -153,13 +173,19 @@ enum PageCmd {
     Forward,
     Reload,
     YankUrl,
-    CopyText { text: String },
+    CopyText {
+        text: String,
+    },
     ToggleBlocking,
     ShowHeaders,
     ShowRedirects,
     ShowCertificate,
-    Mode { mode: Mode },
-    OpenBackground { url: String },
+    Mode {
+        mode: Mode,
+    },
+    OpenBackground {
+        url: String,
+    },
     OpenFind,
     FindCount(FindCount),
     OpenPalette,
@@ -178,7 +204,9 @@ enum PageCmd {
     Unbookmark,
     OpenBookmarks,
     OpenElsewhere,
-    Zoom { step: ZoomStep },
+    Zoom {
+        step: ZoomStep,
+    },
     PinTimings,
     ShowUsage,
     OpenPrivate,
@@ -188,6 +216,12 @@ enum PageCmd {
     SessionRename,
     SessionColor,
     LoadStats(LoadStats),
+    #[cfg(target_os = "linux")]
+    Webauthn(webauthn::Request),
+    #[cfg(target_os = "linux")]
+    WebauthnAbort {
+        id: String,
+    },
 }
 
 /// How a page's load went, sent once its load event is over.
@@ -240,6 +274,22 @@ enum PickAction {
     /// Loads a bookmark, which Ctrl-D in the list deletes instead.
     Bookmark(String),
     OpenIn(external::App, String),
+    /// One of the accounts a security key has for the site.
+    #[cfg(target_os = "linux")]
+    Account(usize),
+}
+
+/// The security key request being answered, one at a time.
+#[cfg(target_os = "linux")]
+struct KeyRequest {
+    token: u64,
+    tab: u64,
+    /// The page's own name for it.
+    id: String,
+    /// The domain whose credentials it uses, as shown to the user.
+    site: String,
+    creates: bool,
+    running: webauthn::Running,
 }
 
 /// Where a search stands; `done` once the command line is closed (Enter, `n`, `N`).
@@ -263,12 +313,30 @@ enum Mode {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum CmdLineMsg {
-    Submit { text: String },
-    Complete { text: String },
-    Find { text: String },
-    SwitchTab { tab: u64 },
-    Pick { index: usize },
-    Delete { index: usize, text: String },
+    Submit {
+        text: String,
+    },
+    Complete {
+        text: String,
+    },
+    Find {
+        text: String,
+    },
+    SwitchTab {
+        tab: u64,
+    },
+    Pick {
+        index: usize,
+    },
+    Delete {
+        index: usize,
+        text: String,
+    },
+    #[cfg(target_os = "linux")]
+    Pin {
+        token: u64,
+        text: String,
+    },
     Cancel,
 }
 
@@ -288,6 +356,28 @@ enum CmdTarget {
     Bookmark {
         tab: u64,
     },
+    /// What a security key request is waiting for, or how it ended.
+    #[cfg(target_os = "linux")]
+    Key,
+    /// Choosing an account on a security key from `Browser::picks`.
+    #[cfg(target_os = "linux")]
+    KeyAccount,
+}
+
+impl CmdTarget {
+    /// Shows a list to choose from (`Browser::picks`).
+    fn picks(self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self == CmdTarget::KeyAccount {
+            return true;
+        }
+        self == CmdTarget::Pick
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_key(self) -> bool {
+        matches!(self, CmdTarget::Key | CmdTarget::KeyAccount)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -594,6 +684,18 @@ fn clip(text: &str, max: usize) -> String {
     } else {
         text.to_string()
     }
+}
+
+/// A site's domain as a prompt shows it: when it's too long, its end stays,
+/// which says whose it is.
+#[cfg(target_os = "linux")]
+fn site_label(domain: &str) -> String {
+    const MAX: usize = 48;
+    let skip = domain.chars().count().saturating_sub(MAX);
+    if skip == 0 {
+        return domain.to_string();
+    }
+    ['…'].into_iter().chain(domain.chars().skip(skip)).collect()
 }
 
 /// Longest header value the popup shows; a CSP can run to kilobytes.
@@ -912,6 +1014,11 @@ struct Browser {
     picks: Vec<Pick>,
     /// `gD`: the tab strip shows each page's load timings, until quill quits.
     timings_pinned: bool,
+    #[cfg(target_os = "linux")]
+    key: Option<KeyRequest>,
+    /// Bumped for each security key request.
+    #[cfg(target_os = "linux")]
+    key_token: u64,
     /// What the private tabs share, while there are any.
     #[cfg(target_os = "macos")]
     private_store: Option<platform::PrivateStore>,
@@ -1015,6 +1122,10 @@ impl Browser {
             actions: serde_json::from_str(ACTIONS_JSON).expect("assets/actions.json"),
             picks: Vec::new(),
             timings_pinned: false,
+            #[cfg(target_os = "linux")]
+            key: None,
+            #[cfg(target_os = "linux")]
+            key_token: 0,
             #[cfg(target_os = "macos")]
             private_store: None,
         }
@@ -1098,6 +1209,10 @@ impl Browser {
         platform::allow_pinch_zoom(&webview.webview());
         #[cfg(target_os = "linux")]
         let content = platform::tab_content(&webview.webview(), INJECT_JS, on_page_msg);
+        #[cfg(target_os = "linux")]
+        if self.config.security_keys.enabled {
+            platform::add_security_keys(&content, WEBAUTHN_JS, WEBAUTHN_BRIDGE_JS);
+        }
         let headers = platform::HeadersSlot::default();
         let redirects = platform::RedirectsSlot::default();
         let nav_guard = platform::guard_navigation(
@@ -1262,6 +1377,11 @@ impl Browser {
             })
         {
             self.cancel_find();
+        }
+        #[cfg(target_os = "linux")]
+        if (self.key.as_ref()).is_some_and(|k| k.tab != self.current.tabs[index].id) {
+            self.cancel_key();
+            self.hide_key();
         }
         self.switch_pip(index);
         for (i, tab) in self.current.tabs.iter().enumerate() {
@@ -1462,7 +1582,11 @@ impl Browser {
     /// Shows `picks` as a list in the command line, to filter by typing and choose from.
     fn open_pick(&mut self, prompt: &str, picks: Vec<Pick>) {
         self.picks = picks;
-        self.show_cmdline(CmdTarget::Pick, "");
+        self.show_picks(CmdTarget::Pick, prompt);
+    }
+
+    fn show_picks(&mut self, target: CmdTarget, prompt: &str) {
+        self.show_cmdline(target, "");
         let rows = self.pick_rows("");
         let js = format!(
             "openPick({}, {rows})",
@@ -1640,6 +1764,12 @@ impl Browser {
                 if let Err(e) = external::open(&app, &url) {
                     eprintln!("{APP_NAME}: {e}");
                     self.note(&format!("cannot open in {}", app.name));
+                }
+            }
+            #[cfg(target_os = "linux")]
+            PickAction::Account(i) => {
+                if let Some(key) = &self.key {
+                    key.running.answer(webauthn::Answer::Account(i));
                 }
             }
         }
@@ -1827,6 +1957,10 @@ impl Browser {
 
     fn show_cmdline(&mut self, target: CmdTarget, js: &str) {
         self.cancel_find();
+        #[cfg(target_os = "linux")]
+        if !target.is_key() {
+            self.cancel_key();
+        }
         self.cmdline_target = Some(target);
         self.cmdline_rows = 0;
         self.raise(&self.cmdline);
@@ -1932,6 +2066,180 @@ impl Browser {
         self.cmdline_rows = 0;
         let _ = self.cmdline.set_visible(false);
         let _ = self.current.tabs[self.current.active].webview.focus();
+    }
+
+    /// Starts a page's security key request, or refuses it at once.
+    #[cfg(target_os = "linux")]
+    fn start_key(&mut self, tab: u64, request: webauthn::Request) {
+        use webauthn::Failure;
+        let Some(page) = self.live_tab(tab) else {
+            return;
+        };
+        let webview = page.webview.webview();
+        let url = page.webview.url().unwrap_or_default();
+        let active = self.index_of(tab) == Some(self.current.active);
+        let job = if !self.config.security_keys.enabled {
+            Err(Failure::refused("security keys are off"))
+        } else if !active || self.cmdline_target.is_some() {
+            // Never takes the command line from someone typing in it.
+            Err(Failure::refused("quill is busy"))
+        } else if url.starts_with("https:")
+            && platform::page_trust(&webview).and_then(|t| t.trusted) != Some(true)
+        {
+            Err(Failure::new_security(
+                "this page's certificate isn't trusted",
+            ))
+        } else {
+            webauthn::prepare(&request, &url)
+        };
+        let job = match job {
+            Ok(job) => job,
+            Err(e) => {
+                eprintln!("{APP_NAME}: refused a security key request: {}", e.message);
+                return self.reply_key(tab, &request.id, Err(e.name), false);
+            }
+        };
+        self.key_token += 1;
+        let (token, proxy) = (self.key_token, self.proxy.clone());
+        let (site, creates) = (site_label(&job.rp_id), job.creates());
+        let running = webauthn::start(job, move |step| {
+            let _ = proxy.send_event(UserEvent::Key { token, step });
+        });
+        self.key = Some(KeyRequest {
+            token,
+            tab,
+            id: request.id,
+            site,
+            creates,
+            running,
+        });
+        self.show_key("looking for a security key…", "wait");
+    }
+
+    /// Answers a page's request, in quill's world: the bridge passes it on.
+    #[cfg(target_os = "linux")]
+    fn reply_key(
+        &mut self,
+        tab: u64,
+        id: &str,
+        result: Result<serde_json::Value, &str>,
+        cancelled: bool,
+    ) {
+        let reply = match result {
+            Ok(value) => serde_json::json!({ "ok": value }),
+            Err(name) => serde_json::json!({ "error": name, "cancelled": cancelled }),
+        };
+        let js = format!("window.quillKeyReply?.({}, {reply})", serde_json::json!(id));
+        if let Some(tab) = self.live_tab(tab) {
+            platform::run_in_quill_world(&tab.webview.webview(), &js);
+        }
+    }
+
+    /// Shows a security key request's state in the command line. `mode` is
+    /// "pin" (asks for one), "wait" or "done" (any answer closes it).
+    #[cfg(target_os = "linux")]
+    fn show_key(&mut self, text: &str, mode: &str) {
+        let (site, token) = self
+            .key
+            .as_ref()
+            .map_or(("", 0), |k| (k.site.as_str(), k.token));
+        let text = if site.is_empty() {
+            text.to_string()
+        } else {
+            format!("{site}: {text}")
+        };
+        let js = format!(
+            "openKey({}, {}, {token})",
+            serde_json::json!(text),
+            serde_json::json!(mode)
+        );
+        if self.cmdline_target == Some(CmdTarget::Key) {
+            let _ = self.cmdline.evaluate_script(&js);
+        } else {
+            self.show_cmdline(CmdTarget::Key, &js);
+        }
+    }
+
+    /// Ends the security key request in progress, if there is one. Leaves the
+    /// command line as it is.
+    #[cfg(target_os = "linux")]
+    fn cancel_key(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.reply_key(key.tab, &key.id, Err("NotAllowedError"), true);
+        }
+    }
+
+    /// Ends the request because its page did. The prompt stays, taking what's
+    /// still being typed: the rest of a PIN must not land in the page.
+    #[cfg(target_os = "linux")]
+    fn withdraw_key(&mut self) {
+        self.show_key("the page cancelled its request · Esc closes", "done");
+        self.cancel_key();
+    }
+
+    /// Closes the command line if it's showing a security key request.
+    #[cfg(target_os = "linux")]
+    fn hide_key(&mut self) {
+        if self.cmdline_target.is_some_and(CmdTarget::is_key) {
+            self.close_cmdline();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn key_step(&mut self, token: u64, step: webauthn::Progress) {
+        use webauthn::Progress;
+        let Some(key) = self.key.as_ref().filter(|k| k.token == token) else {
+            return;
+        };
+        let purpose = if key.creates { "register" } else { "sign in" };
+        match step {
+            Progress::Insert => {
+                self.show_key(&format!("plug in your security key to {purpose}"), "wait")
+            }
+            Progress::Choose => self.show_key("touch the security key you want to use", "wait"),
+            Progress::Touch => {
+                self.show_key(&format!("touch your security key to {purpose}"), "wait")
+            }
+            Progress::Pin { wrong, tries_left } => {
+                let tries = match tries_left {
+                    Some(1) => ", 1 try left".to_string(),
+                    Some(n) => format!(", {n} tries left"),
+                    None => String::new(),
+                };
+                let wrong = if wrong { "wrong PIN" } else { "" };
+                let ask = if wrong.is_empty() {
+                    format!("security key PIN to {purpose}:")
+                } else {
+                    format!("{wrong}{tries}:")
+                };
+                self.show_key(&ask, "pin");
+            }
+            Progress::Accounts(names) => {
+                let prompt = format!("{}: sign in as", key.site);
+                self.picks = names
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| Pick {
+                        kind: "key".into(),
+                        title: clip(&name, 100),
+                        detail: String::new(),
+                        action: PickAction::Account(i),
+                    })
+                    .collect();
+                self.show_picks(CmdTarget::KeyAccount, &prompt);
+            }
+            Progress::Done(result) => {
+                let failed = result.as_ref().err().map(|e| e.message.clone());
+                if let Some(message) = &failed {
+                    self.show_key(&format!("{message} · Esc closes"), "done");
+                }
+                let key = self.key.take().unwrap();
+                self.reply_key(key.tab, &key.id, result.map_err(|e| e.name), false);
+                if failed.is_none() {
+                    self.hide_key();
+                }
+            }
+        }
     }
 
     fn tab_changed(&mut self, id: u64) {
@@ -2210,6 +2518,24 @@ impl Browser {
                     }
                     return true;
                 }
+                #[cfg(target_os = "linux")]
+                let cmd = match cmd {
+                    Ok(PageCmd::Webauthn(request)) => {
+                        self.start_key(tab, request);
+                        return true;
+                    }
+                    Ok(PageCmd::WebauthnAbort { id }) => {
+                        if self
+                            .key
+                            .as_ref()
+                            .is_some_and(|k| k.tab == tab && k.id == id)
+                        {
+                            self.withdraw_key();
+                        }
+                        return true;
+                    }
+                    cmd => cmd,
+                };
                 let index = self.current.active;
                 // The floating tab only gets to control its own video.
                 if self.current.tabs[index].id != tab
@@ -2366,6 +2692,8 @@ impl Browser {
                         None => self.note("no previous session"),
                     },
                     Ok(PageCmd::LoadStats(_)) => {}
+                    #[cfg(target_os = "linux")]
+                    Ok(PageCmd::Webauthn(_) | PageCmd::WebauthnAbort { .. }) => {}
                     Ok(PageCmd::FindCount(count)) => {
                         let label = find_label(count.current, count.total, count.capped);
                         let label = serde_json::to_string(&label).unwrap();
@@ -2429,11 +2757,13 @@ impl Browser {
                         }
                         Some(CmdTarget::Session(edit)) => self.submit_session(edit, text.trim()),
                         Some(CmdTarget::Pick) | None => {}
+                        #[cfg(target_os = "linux")]
+                        Some(CmdTarget::Key | CmdTarget::KeyAccount) => {}
                     }
                 }
                 Ok(CmdLineMsg::Complete { text }) => match self.cmdline_target {
                     Some(CmdTarget::Open { .. }) => self.complete(&text),
-                    Some(CmdTarget::Pick) => {
+                    Some(target) if target.picks() => {
                         let rows = self.pick_rows(&text);
                         let js = format!(
                             "showCompletions({rows}, {})",
@@ -2449,8 +2779,15 @@ impl Browser {
                     }
                 }
                 Ok(CmdLineMsg::Pick { index }) => {
-                    if self.cmdline_target == Some(CmdTarget::Pick) {
+                    if self.cmdline_target.is_some_and(CmdTarget::picks) {
                         self.pick(index);
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                Ok(CmdLineMsg::Pin { token, text }) => {
+                    if let Some(key) = self.key.as_ref().filter(|k| k.token == token) {
+                        key.running.answer(webauthn::Answer::Pin(text));
+                        self.show_key("checking the PIN…", "wait");
                     }
                 }
                 Ok(CmdLineMsg::Find { text }) => {
@@ -2466,6 +2803,8 @@ impl Browser {
                 }
                 Ok(CmdLineMsg::Cancel) => {
                     self.cancel_find();
+                    #[cfg(target_os = "linux")]
+                    self.cancel_key();
                     self.close_cmdline();
                 }
                 Err(e) => eprintln!("{APP_NAME}: ignored command line message: {e}"),
@@ -2496,7 +2835,13 @@ impl Browser {
                     self.tab_changed(tab);
                 }
             }
+            #[cfg(target_os = "linux")]
+            UserEvent::Key { token, step } => self.key_step(token, step),
             UserEvent::Committed { tab, url } => {
+                #[cfg(target_os = "linux")]
+                if self.key.as_ref().is_some_and(|k| k.tab == tab) {
+                    self.withdraw_key();
+                }
                 if self.pip == Some(tab) {
                     self.hide_pip(false);
                 }

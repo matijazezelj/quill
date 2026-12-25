@@ -11,3 +11,8 @@ default = "https://duckduckgo.com/?q={}"
 [video]
 # Float a playing video inside quill when switching tabs.
 auto_pip = true
+
+# Linux only: lets https pages use a USB security key (WebAuthn). Experimental.
+# After changing it, SPC R applies it to tabs opened from then on.
+[security_keys]
+enabled = false

@@ -5,7 +5,7 @@ pkgdesc='Keyboard-driven WebKit browser'
 arch=('x86_64')
 url='https://github.com/matijazezelj/quill'
 license=('LicenseRef-quill')
-depends=('webkit2gtk-4.1>=2.40' 'gtk3' 'gst-plugins-good')
+depends=('webkit2gtk-4.1>=2.40' 'gtk3' 'gst-plugins-good' 'libfido2')
 options=('!strip' '!debug')
 source=("$url/releases/download/v$pkgver/quill_${pkgver}-1_amd64.deb")
 sha256sums=('@SHA256@')

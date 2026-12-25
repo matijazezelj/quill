@@ -24,7 +24,7 @@ The cask and Mac ZIP both install the same Developer ID signed app, notarised by
     cargo run
     cargo run -- example.com     # optional start URL; https:// added when no scheme
 
-Requires macOS 15+ (the certificate popup, `g s`, uses Security APIs added in macOS 15), or Linux with WebKitGTK 2.40+ (`webkit2gtk-4.1`), GTK 3 and GLib 2.70+. See [Linux](#linux) for what differs there.
+Requires macOS 15+ (the certificate popup, `g s`, uses Security APIs added in macOS 15), or Linux with WebKitGTK 2.40+ (`webkit2gtk-4.1`), GTK 3, GLib 2.70+ and libfido2. See [Linux](#linux) for what differs there.
 
 Keep the core browser executable under 8 MB (8,000,000 bytes). CI and packaging check the release executable on macOS and the stripped executable on Linux using `scripts/check-size.sh`. The budget excludes bundled block lists, icons and the updater framework.
 
@@ -50,7 +50,7 @@ Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezel
 | Arch | `sudo pacman -U ./quill-0.6.1-1-x86_64.pkg.tar.zst` |
 | AppImage | `chmod +x quill-0.6.1-x86_64.AppImage && ./quill-0.6.1-x86_64.AppImage` |
 
-All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+) and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
+All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+), libfido2 and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
 
 To build from source instead, install Rust, Bash, curl, Python 3 and the development libraries above, then run
 
@@ -67,6 +67,7 @@ Everything in this README applies, with these differences:
 - The WebKit code is `src/linux.rs`. WebKitGTK doesn't say which frame a navigation is for, so the table under [Security](#security) is applied in two steps: every navigation must pass the subframe column when it's requested, and the main frame's must also pass its own column when its load starts, is redirected and gets its response.
 - Sound and video need GStreamer's plugins: on Arch `gst-plugins-good` (`sudo pacman -S gst-plugins-good`), plus `gst-plugins-base`, `gst-plugins-bad` and `gst-libav` for more formats. Without them WebKitGTK ends the page's process when an audio element plays (it prints `GStreamer element autoaudiosink not found` first), which takes down ordinary sites such as news front pages, and WebKit's switches for turning media off don't prevent that. `gst-inspect-1.0 --exists autoaudiosink` tells whether the plugin is there. quill loads a page whose process ended again once, and shows a blank page instead if it ends again within a minute.
 - A page that navigates itself to a `blob:` WebKit can't show gets no download: WebKitGTK ends such a download without writing anything. `blob:` and `data:` links with a `download` attribute ("export CSV") are saved as on macOS.
+- USB security keys such as YubiKeys work as an experiment, off by default. Set `enabled = true` under `[security_keys]` in `config.toml`, press `SPC R` and open the site in a new tab. The prompts (PIN, touch, which account) are in the command line and name the site's domain; Esc cancels. With several keys plugged in, touch the one to use. Set a PIN with another tool first, as quill can't. It covers sites opened over https themselves, not iframes, and has no phone passkeys, passkey autofill or attestation (sites aren't told the key's model). No released WebKitGTK supports WebAuthn ([bug 205350](https://bugs.webkit.org/show_bug.cgi?id=205350)), so quill provides it with libfido2 (`src/webauthn.rs`). For everything else, `SPC B` hands the page to another browser.
 - `gs` lists the certificates the server sent, so the root is usually missing, and names each by its common name.
 
 ## Releases

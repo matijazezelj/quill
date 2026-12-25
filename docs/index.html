@@ -272,10 +272,10 @@ scripts/bundle.sh install</code></pre>
       </div>
       <div id="linux">
         <h3>Linux · WebKitGTK</h3>
-        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.6.1">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
-        <p>Build from source with Rust, Bash, curl, Python 3 and the development packages for WebKitGTK 2.40+ (4.1 API), GTK 3 and GLib 2.70+.</p>
+        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.6.1">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1, libfido2 and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
+        <p>Build from source with Rust, Bash, curl, Python 3 and the development packages for WebKitGTK 2.40+ (4.1 API), GTK 3, GLib 2.70+ and libfido2.</p>
         <p>These commands install the libraries and build quill on Ubuntu 24.04.</p>
-        <pre><code>sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev
+        <pre><code>sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libfido2-dev
 git clone https://github.com/matijazezelj/quill.git
 cd quill
 scripts/install-linux.sh</code></pre>
@@ -353,6 +353,7 @@ scripts/install-linux.sh</code></pre>
     `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / top * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
   document.getElementById('limitlist').innerHTML = [
     'No passkeys or security keys on macOS (WebAuthn): that needs Apple\'s restricted browser entitlement and a Developer ID build',
+    'On Linux, USB security keys are experimental and off by default; no phone passkeys, as no released WebKitGTK supports WebAuthn yet',
     'No password manager integration yet',
     'No bookmarks or per-site permission prompts yet',
     'Find in page skips iframes, and a match split across elements (half a word in bold) isn\'t found',
