@@ -43,6 +43,13 @@ class Page(BaseHTTPRequestHandler):
                 }, 75);
             </script>""")
             return
+        if self.path == "/form":
+            self.wfile.write(b"<title>form</title><form action=/sent><input name=q autofocus></form>")
+            return
+        if self.path == "/svg":
+            self.wfile.write(b"""<title>svg</title><svg width=300 height=100>
+                <a href=/from-svg><rect width=300 height=100 /></a></svg>""")
+            return
         self.wfile.write(f"""<!doctype html><title>{self.path}-{self.loads[self.path]}</title>
             <textarea oninput="document.title='draft='+this.value"></textarea>""".encode())
 
@@ -294,6 +301,33 @@ def check(binary, home, url):
         wait_for(lambda: active()["title"] == "/findme-1")
         assert control("list_tabs")[1]["id"] == moved
         assert Page.loads["/first"] == 0 and Page.loads["/moving"] == 1
+
+    with launch(url + "/form") as window:
+        def title():
+            return x("getwindowname", window)
+
+        # Submitting a form leaves its insert mode behind; going back restores it.
+        wait_for(lambda: "form [insert]" in title())
+        keys("a", "Return")
+        wait_for(lambda: active()["title"] == "/sent?q=a-1" and "[insert]" not in title())
+        keys("shift+h")
+        wait_for(lambda: "form [insert]" in title())
+        keys("Escape")
+        wait_for(lambda: "[insert]" not in title())
+        # SVG links have no click() and no string href.
+        control("open", url=url + "/svg")
+        wait_for(lambda: active()["title"] == "svg")
+        keys("f", "a")
+        wait_for(lambda: active()["title"] == "/from-svg-1")
+        # A tab opened from outside leaves the open command line its keys.
+        keys("o")
+        x("type", url)
+        control("open", url=url + "/outside", new_tab=True)
+        wait_for(lambda: active()["title"] == "/outside-1")
+        x("type", "/typed")
+        time.sleep(0.3)
+        keys("Return")
+        wait_for(lambda: active()["title"] == "/typed-1")
 
 
 if __name__ == "__main__":

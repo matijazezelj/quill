@@ -220,10 +220,11 @@
     win.document.addEventListener("load", (e) => isFrame(e.target) && rehook(), true);
   };
 
-  window.addEventListener("focus", () => {
+  const reportMode = () => {
     syncMode();
     send({ cmd: "mode", mode });
-  });
+  };
+  window.addEventListener("focus", reportMode);
 
   // ---- Hints ----
 
@@ -382,21 +383,30 @@
     hints = { host, items, typed: "", action, frameWindows };
   };
 
+  // An SVG link's href is an SVGAnimatedString, unresolved.
+  const linkUrl = (el) =>
+    typeof el.href === "string" ? el.href : new URL(el.href.baseVal, el.baseURI).href;
+
   const activateHint = (el, action) => {
     if (action === "background") {
-      send({ cmd: "open_background", url: el.href });
+      send({ cmd: "open_background", url: linkUrl(el) });
       return;
     }
     if (action === "copy") {
-      const { msg, cut } = copyMessage(el.href);
+      const url = linkUrl(el);
+      const { msg, cut } = copyMessage(url);
       send(msg);
-      showPopup(cut ? "copied link (cut to fit)" : "copied link", [["", el.href]], { prefix: true });
+      showPopup(cut ? "copied link (cut to fit)" : "copied link", [["", url]], { prefix: true });
       return;
     }
     if (isEditable(el)) {
       el.focus();
-    } else {
+    } else if (el.click) {
       el.click();
+    } else {
+      // SVG elements have no click().
+      const view = el.ownerDocument.defaultView;
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, view }));
     }
   };
 
@@ -576,14 +586,21 @@
   };
 
   // For the tab strip (`gD`): loadEventEnd is only set once the load handlers return.
-  window.addEventListener("load", () =>
-    setTimeout(() => {
-      const t = performance.getEntriesByType("navigation")[0];
-      const totals = t && loadTotals(t);
-      if (!totals) return;
-      send({ cmd: "load_stats", first_byte: t.responseStart, dom_ready: t.domContentLoadedEventEnd, load: t.loadEventEnd, ...totals });
-    }, 0),
-  );
+  const sendLoadStats = () => {
+    const t = performance.getEntriesByType("navigation")[0];
+    const totals = t && loadTotals(t);
+    if (!totals) return;
+    send({ cmd: "load_stats", first_byte: t.responseStart, dom_ready: t.domContentLoadedEventEnd, load: t.loadEventEnd, ...totals });
+  };
+  window.addEventListener("load", () => setTimeout(sendLoadStats, 0));
+
+  // Back and forward can bring a page back as it was, with no load event and
+  // this script not run again, after Rust forgot the page's mode and timings.
+  window.addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    reportMode();
+    sendLoadStats();
+  });
 
   // Navigation Timing records the page's load, not the current moment.
   const showTimings = () => {

@@ -355,7 +355,12 @@ fn looks_like_host(text: &str) -> bool {
         .all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
     let tld = labels[labels.len() - 1];
     let is_ipv4 = labels.len() == 4 && labels.iter().all(|l| l.parse::<u8>().is_ok());
-    valid_labels && (is_ipv4 || (tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())))
+    // An internationalised TLD in its ASCII form has digits and hyphens: xn--p1ai.
+    let is_tld = tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())
+        || tld
+            .get(..4)
+            .is_some_and(|start| start.eq_ignore_ascii_case("xn--") && tld.len() > 4);
+    valid_labels && (is_ipv4 || is_tld)
 }
 
 fn percent_encode(text: &str) -> String {
@@ -1293,6 +1298,11 @@ impl Browser {
         }
         if self.cmdline_target.is_none() {
             let _ = tab.webview.focus();
+        } else {
+            // A tab opened from outside (another app, the control socket) while the
+            // command line is open would cover it and take its keys.
+            self.raise(&self.cmdline);
+            let _ = self.cmdline.focus();
         }
         self.refresh_chrome();
     }
@@ -2504,6 +2514,8 @@ impl Browser {
                 if let Some(t) = self.live_tab(tab) {
                     let _ = t.webview.zoom(t.zoom.unwrap_or(saved));
                     t.playing_video = false;
+                    // The new page reports its mode only once it leaves normal.
+                    let mode_reset = std::mem::replace(&mut t.mode, Mode::Normal) != Mode::Normal;
                     t.committed_url = url.clone();
                     t.visit = None;
                     t.load_stats = None;
@@ -2513,7 +2525,9 @@ impl Browser {
                             Err(e) => eprintln!("{APP_NAME}: history: {e}"),
                         }
                     }
-                    if self.timings_pinned && self.index_of(tab) == Some(self.current.active) {
+                    if (self.timings_pinned || mode_reset)
+                        && self.index_of(tab) == Some(self.current.active)
+                    {
                         self.refresh_chrome();
                     }
                 }
@@ -3138,6 +3152,14 @@ mod tests {
         );
         assert_eq!(r("http://x.y").as_deref(), Some("http://x.y"));
         assert_eq!(r("192.168.1.1").as_deref(), Some("https://192.168.1.1"));
+        assert_eq!(
+            r("xn--e1afmkfd.xn--p1ai/a").as_deref(),
+            Some("https://xn--e1afmkfd.xn--p1ai/a")
+        );
+        assert_eq!(
+            r("notes.xn--").as_deref(),
+            Some("https://duckduckgo.com/?q=notes.xn--")
+        );
         assert_eq!(r("about:blank").as_deref(), Some("about:blank"));
         assert_eq!(
             r("rust borrow checker").as_deref(),
