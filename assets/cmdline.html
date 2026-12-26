@@ -16,12 +16,13 @@
   .url { flex: 1 1 55%; min-width: 0; color: #7fb4ff; }
   .row.sel .url { color: #cfe2ff; }
   #line { display: flex; align-items: center; height: 30px; flex: none; }
-  #label { padding-left: 10px; color: #7fb4ff; white-space: nowrap; user-select: none; }
+  #label { overflow: hidden; text-overflow: ellipsis; padding-left: 10px; color: #7fb4ff; white-space: nowrap; user-select: none; }
   #count { padding-right: 10px; color: #9a9a9a; white-space: nowrap; user-select: none; }
   input {
     flex: 1; min-width: 0; height: 100%; border: 0; outline: 0;
     padding: 0 6px; background: #1e1e1e; color: #e6e6e6; font: inherit;
   }
+  input[type=password] { min-width: 14ch; }
 </style>
 </head>
 <body>
@@ -43,6 +44,9 @@
   // Searching the page (/): no completions, the query goes to the page as typed.
   const FIND_DELAY_MS = 80;
   let finding = false, findTimer = null;
+  // A security key request: "pin" takes one, "wait" and "done" only show text
+  // and swallow what's typed. A PIN goes nowhere but in its own message.
+  let keyMode = null, keyToken = 0;
   // Same rule as resolve_input: the first word is an engine key and text follows.
   const showEngine = () => {
     const m = q.value.trim().match(/^(\S+)\s+\S/);
@@ -98,6 +102,10 @@
     render();
   };
   window.openCmd = (p, text, k) => {
+    keyMode = null;
+    q.value = "";
+    q.type = "text";
+    q.readOnly = false;
     picking = false;
     list.className = "";
     finding = false;
@@ -125,10 +133,20 @@
     finding = true;
     label.textContent = "/";
   };
+  window.openKey = (text, mode, token) => {
+    openCmd("", "", []);
+    keyMode = mode;
+    keyToken = token;
+    label.textContent = text;
+    q.type = mode === "pin" ? "password" : "text";
+    q.readOnly = mode !== "pin";
+    q.focus();
+  };
   window.showFindCount = (text) => {
     if (finding && q.value) count.textContent = text;
   };
   q.addEventListener("input", () => {
+    if (keyMode) return;
     if (finding) {
       if (!q.value) count.textContent = "";
       clearTimeout(findTimer);
@@ -144,6 +162,16 @@
     send({ cmd: "complete", text: q.value });
   });
   q.addEventListener("keydown", (e) => {
+    if (keyMode) {
+      if (e.key === "Tab") e.preventDefault();
+      else if (e.key === "Escape" || (e.key === "Enter" && keyMode === "done")) send({ cmd: "cancel" });
+      else if (e.key === "Enter" && keyMode === "pin" && q.value) {
+        const text = q.value;
+        q.value = "";
+        send({ cmd: "pin", token: keyToken, text });
+      }
+      return;
+    }
     const next = (e.key === "Tab" && !e.shiftKey) || e.key === "ArrowDown" || (e.ctrlKey && e.key === "n");
     const prev = (e.key === "Tab" && e.shiftKey) || e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
     if (next || prev) {
