@@ -7,8 +7,6 @@
 //! that origin may use the domain (RP ID) it names: nothing the page says
 //! about where it is counts. src/security_key.rs then does the `Job`.
 
-#![expect(dead_code, reason = "used by the authenticators that come next")]
-
 use std::ffi::CString;
 
 use gtk::glib;

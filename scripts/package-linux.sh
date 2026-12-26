@@ -30,7 +30,7 @@ Version: $version-1
 Architecture: amd64
 Maintainer: Matija Zezelj <matijazezelj@users.noreply.github.com>
 Homepage: https://github.com/matijazezelj/quill
-Depends: libc6 (>= 2.34), libgcc-s1, libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0 (>= 2.40), gstreamer1.0-plugins-good
+Depends: libc6 (>= 2.34), libgcc-s1, libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0 (>= 2.40), gstreamer1.0-plugins-good, libfido2-1
 Description: Keyboard-driven WebKit browser
 CONTROL
 dpkg-deb --root-owner-group -Zzstd --build "$app" "$deb"
