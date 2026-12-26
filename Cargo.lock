@@ -1754,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "quill"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "block2",
  "directories",
