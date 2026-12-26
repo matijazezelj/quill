@@ -63,6 +63,8 @@ const MAX_CLOSED: usize = 10;
 // inject.js trims what `yp` copies to fit: MAX_MESSAGE_BYTES there.
 const MAX_IPC_LEN: usize = 16 * 1024;
 const MAX_URL_LEN: usize = 8 * 1024;
+// In characters, not bytes: a find query is user text, and multibyte
+// scripts (CJK, emoji) would otherwise hit the cap a fraction of the way in.
 const MAX_FIND_LEN: usize = 1024;
 
 const INJECT_JS: &str = concat!(
@@ -1485,7 +1487,7 @@ impl Browser {
     /// is resized to fit them.
     fn pick_rows(&mut self, text: &str) -> serde_json::Value {
         let mut matches: Vec<(i64, usize)> = Vec::new();
-        if text.len() <= MAX_FIND_LEN {
+        if text.chars().count() <= MAX_FIND_LEN {
             for (i, pick) in self.picks.iter().enumerate() {
                 if let Some(score) = fuzzy::score_row(text, &pick.title, &pick.detail) {
                     matches.push((score, i));
@@ -1851,7 +1853,7 @@ impl Browser {
     /// Searches the active tab's page; `done` keeps the matches and shows the
     /// position in the page, otherwise it goes to the command line.
     fn find(&self, text: &str, done: bool) {
-        if text.len() > MAX_FIND_LEN {
+        if text.chars().count() > MAX_FIND_LEN {
             return;
         }
         // In quill's world, so page scripts don't see this call; they can still
@@ -2159,7 +2161,7 @@ impl Browser {
                 Reply::ok(Value::Null)
             }
             Command::HistorySearch { query, limit } => {
-                if query.len() > 1024 {
+                if query.chars().count() > 1024 {
                     return Reply::err("query too long");
                 }
                 match self.history.search(&query, limit.clamp(1, 500)) {
