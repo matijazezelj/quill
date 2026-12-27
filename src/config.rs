@@ -28,7 +28,15 @@ impl Default for Search {
 pub struct Config {
     pub search: Search,
     pub video: Video,
+    pub passkeys: Passkeys,
     pub security_keys: SecurityKeys,
+}
+
+/// Passkeys on a phone, for web pages.
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Passkeys {
+    pub enabled: bool,
 }
 
 /// Security keys for web pages; does something on Linux only.
@@ -57,6 +65,7 @@ impl Default for Video {
 struct RawConfig {
     search: RawSearch,
     video: Video,
+    passkeys: Passkeys,
     security_keys: SecurityKeys,
 }
 
@@ -138,6 +147,7 @@ fn parse_file(path: &Path, strict: bool) -> io::Result<Config> {
     Ok(Config {
         search,
         video: raw.video,
+        passkeys: raw.passkeys,
         security_keys: raw.security_keys,
     })
 }
@@ -282,6 +292,9 @@ pub mod tests {
         assert!(!reload(&path).unwrap().security_keys.enabled);
         fs::write(&path, "[security_keys]\nenabled = true").unwrap();
         assert!(reload(&path).unwrap().security_keys.enabled);
+        assert!(!reload(&path).unwrap().passkeys.enabled);
+        fs::write(&path, "[passkeys]\nenabled = true").unwrap();
+        assert!(reload(&path).unwrap().passkeys.enabled);
         fs::write(&path, "[search]").unwrap();
         assert!(load(&path).video.auto_pip);
         fs::write(&path, "[broken").unwrap();

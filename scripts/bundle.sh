@@ -23,9 +23,13 @@ else
   cargo build --release --locked
   BIN=target/release/quill
 fi
+# The passkey helper is its own crate with its own lock file.
+cargo build --release --locked --manifest-path passkey-helper/Cargo.toml \
+  --bin quill-passkey --target aarch64-apple-darwin --target-dir target/passkey-helper
 rm -rf $APP
-mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
+mkdir -p $APP/Contents/MacOS $APP/Contents/Helpers $APP/Contents/Resources
 cp $BIN $APP/Contents/MacOS/quill
+cp target/passkey-helper/aarch64-apple-darwin/release/quill-passkey $APP/Contents/Helpers/
 
 ICONSET=$(mktemp -d)/quill.iconset
 mkdir -p $ICONSET
@@ -50,6 +54,7 @@ cat > $APP/Contents/Info.plist <<PLIST
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>quill uses Bluetooth to check that your phone is nearby when you use a passkey on it.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleURLTypes</key>
   <array>
@@ -76,6 +81,7 @@ if [[ ${1:-} == release ]]; then
   plutil -insert SUAllowsAutomaticUpdates -bool NO $plist
 fi
 plutil -lint -s $APP/Contents/Info.plist
+codesign --force --sign - $APP/Contents/Helpers/quill-passkey
 codesign --force --sign - $APP
 scripts/check-size.sh $APP/Contents/MacOS/quill
 echo "built $APP"

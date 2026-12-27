@@ -1,5 +1,5 @@
 (() => {
-  // Runs in quill's isolated world, main frame only, when security keys are on:
+  // Runs in quill's isolated world, main frame only, when passkeys or security keys are on:
   // carries requests from webauthn.js to Rust and the answers back. The page
   // writes the request, but the origin sent with it is read here.
   const handler = window.webkit.messageHandlers.quill;

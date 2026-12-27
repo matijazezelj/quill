@@ -1,8 +1,11 @@
 (() => {
-  // Runs in the page itself, main frame only, when security keys are on: the
-  // part of WebAuthn that USB keys need, as WebKitGTK has none. Nothing here is
-  // trusted. A WebKit with its own WebAuthn keeps it.
-  if (!window.isSecureContext || window.PublicKeyCredential) return;
+  // Runs in the page itself, main frame only, when passkeys or security keys are
+  // on: the part of WebAuthn that phones and USB keys need. Nothing here is
+  // trusted. quill sets these two when it adds the script.
+  const phones = false;
+  // A WebKit with its own WebAuthn keeps it, except where that can't work.
+  const replace = false;
+  if (!window.isSecureContext || (window.PublicKeyCredential && !replace)) return;
 
   const encode = (source) => {
     const bytes = ArrayBuffer.isView(source)
@@ -19,7 +22,7 @@
   };
   const MESSAGES = {
     NotAllowedError: "The request was cancelled, timed out or isn't allowed.",
-    InvalidStateError: "The security key is already registered.",
+    InvalidStateError: "The passkey or security key is already registered.",
     NotSupportedError: "The request isn't supported.",
     SecurityError: "The page can't use this relying party ID.",
   };
@@ -53,7 +56,6 @@
 
   class AuthenticatorResponse {}
   class AuthenticatorAttestationResponse extends AuthenticatorResponse {
-    getTransports() { return ["usb"]; }
   }
   class AuthenticatorAssertionResponse extends AuthenticatorResponse {}
   class PublicKeyCredential extends (window.Credential ?? Object) {
@@ -61,7 +63,7 @@
     static async isConditionalMediationAvailable() { return false; }
     static async getClientCapabilities() {
       return {
-        conditionalCreate: false, conditionalGet: false, hybridTransport: false,
+        conditionalCreate: false, conditionalGet: false, hybridTransport: phones,
         passkeyPlatformAuthenticator: false, userVerifyingPlatformAuthenticator: false,
       };
     }
@@ -150,6 +152,7 @@
       attestationObject: decode(reply.attestationObject),
     });
     define(response, {
+      getTransports: () => [...(reply.transports ?? ["usb"])],
       getAuthenticatorData: () => decode(reply.authenticatorData),
       getPublicKey: () => (reply.publicKey ? decode(reply.publicKey) : null),
       getPublicKeyAlgorithm: () => reply.publicKeyAlgorithm,

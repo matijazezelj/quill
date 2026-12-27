@@ -8,15 +8,17 @@ mod external;
 mod fuzzy;
 mod history;
 #[cfg(target_os = "linux")]
+mod key_job;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod phone;
 #[cfg(target_os = "linux")]
 mod security_key;
 mod session;
 mod usage;
 mod web;
-#[cfg(target_os = "linux")]
 mod webauthn;
 mod zoom;
 
@@ -60,6 +62,8 @@ const STRIP_HEIGHT: f64 = 24.0;
 const CMDLINE_HEIGHT: f64 = 30.0;
 const COMPLETION_ROWS: usize = 8;
 const COMPLETION_ROW_HEIGHT: f64 = 24.0;
+/// The height of a QR code: 7 pixels a square for the usual 33 and the border.
+const QR_ROWS: usize = 12;
 /// Rows a list (`SPC SPC`, `SPC a`, …) shows at once, and how many it holds to scroll through.
 const PICK_ROWS: usize = 12;
 const MAX_PICKS: usize = 100;
@@ -84,9 +88,7 @@ const INJECT_JS: &str = concat!(
 /// Every action with a name, and its keys: inject.js binds them and the palette lists them.
 const ACTIONS_JSON: &str = include_str!("../assets/actions.json");
 /// `navigator.credentials` for pages, and what connects it to quill.
-#[cfg(target_os = "linux")]
 const WEBAUTHN_JS: &str = include_str!("../assets/webauthn.js");
-#[cfg(target_os = "linux")]
 const WEBAUTHN_BRIDGE_JS: &str = include_str!("../assets/webauthn-bridge.js");
 const CMDLINE_HTML: &str = include_str!("../assets/cmdline.html");
 const TABSTRIP_HTML: &str = include_str!("../assets/tabstrip.html");
@@ -141,8 +143,7 @@ enum UserEvent {
         tab: u64,
         rows: Vec<(&'static str, String)>,
     },
-    /// A step of the security key request with this token.
-    #[cfg(target_os = "linux")]
+    /// A step of the passkey or security key request with this token.
     Key {
         token: u64,
         step: webauthn::Progress,
@@ -154,22 +155,15 @@ enum UserEvent {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum PageCmd {
-    OpenCmdline {
-        new_tab: bool,
-        prefill: bool,
-    },
-    VideoPlaying {
-        playing: bool,
-    },
+    OpenCmdline { new_tab: bool, prefill: bool },
+    VideoPlaying { playing: bool },
     PipReturn,
     PipToggle,
     PipClose,
     PipEnded,
     NextTab,
     PrevTab,
-    GoToTab {
-        number: usize,
-    },
+    GoToTab { number: usize },
     LastTab,
     CloseTab,
     ReopenTab,
@@ -177,19 +171,13 @@ enum PageCmd {
     Forward,
     Reload,
     YankUrl,
-    CopyText {
-        text: String,
-    },
+    CopyText { text: String },
     ToggleBlocking,
     ShowHeaders,
     ShowRedirects,
     ShowCertificate,
-    Mode {
-        mode: Mode,
-    },
-    OpenBackground {
-        url: String,
-    },
+    Mode { mode: Mode },
+    OpenBackground { url: String },
     OpenFind,
     FindCount(FindCount),
     OpenPalette,
@@ -208,9 +196,7 @@ enum PageCmd {
     Unbookmark,
     OpenBookmarks,
     OpenElsewhere,
-    Zoom {
-        step: ZoomStep,
-    },
+    Zoom { step: ZoomStep },
     PinTimings,
     ShowUsage,
     OpenPrivate,
@@ -220,12 +206,8 @@ enum PageCmd {
     SessionRename,
     SessionColor,
     LoadStats(LoadStats),
-    #[cfg(target_os = "linux")]
     Webauthn(webauthn::Request),
-    #[cfg(target_os = "linux")]
-    WebauthnAbort {
-        id: String,
-    },
+    WebauthnAbort { id: String },
 }
 
 /// How a page's load went, sent once its load event is over.
@@ -281,10 +263,23 @@ enum PickAction {
     /// One of the accounts a security key has for the site.
     #[cfg(target_os = "linux")]
     Account(usize),
+    /// A phone (or else a security key) for the page's request.
+    #[cfg(target_os = "linux")]
+    KeyOnPhone(bool),
 }
 
-/// The security key request being answered, one at a time.
-#[cfg(target_os = "linux")]
+/// What's answering a page's request.
+enum Running {
+    /// Nothing yet: the user is choosing between a security key and a phone.
+    #[cfg(target_os = "linux")]
+    Choosing(Box<(key_job::Job, webauthn::Request)>),
+    #[cfg(target_os = "linux")]
+    Key(security_key::Running),
+    /// Only held: dropping it cancels.
+    Phone(#[expect(dead_code)] phone::Running),
+}
+
+/// The passkey or security key request being answered, one at a time.
 struct KeyRequest {
     token: u64,
     tab: u64,
@@ -292,10 +287,12 @@ struct KeyRequest {
     id: String,
     /// Where the page is from: the answer goes nowhere else.
     origin: String,
-    /// The domain whose credentials it uses, as shown to the user.
+    /// The domain whose credentials it uses, as shown to the user; empty until
+    /// that's been checked.
     site: String,
     creates: bool,
-    running: security_key::Running,
+    #[cfg_attr(target_os = "macos", expect(dead_code, reason = "held to cancel"))]
+    running: Running,
 }
 
 /// Where a search stands; `done` once the command line is closed (Enter, `n`, `N`).
@@ -362,10 +359,9 @@ enum CmdTarget {
     Bookmark {
         tab: u64,
     },
-    /// What a security key request is waiting for, or how it ended.
-    #[cfg(target_os = "linux")]
+    /// What a passkey or security key request is waiting for, or how it ended.
     Key,
-    /// Choosing an account on a security key from `Browser::picks`.
+    /// Choosing an account on a security key, or between it and a phone, from `Browser::picks`.
     #[cfg(target_os = "linux")]
     KeyAccount,
 }
@@ -380,9 +376,12 @@ impl CmdTarget {
         self == CmdTarget::Pick
     }
 
-    #[cfg(target_os = "linux")]
     fn is_key(self) -> bool {
-        matches!(self, CmdTarget::Key | CmdTarget::KeyAccount)
+        #[cfg(target_os = "linux")]
+        if self == CmdTarget::KeyAccount {
+            return true;
+        }
+        self == CmdTarget::Key
     }
 }
 
@@ -697,9 +696,22 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
+/// The script that gives pages `navigator.credentials`. On macOS it replaces
+/// WebKit's own, which refuses everything without Apple's browser entitlement.
+fn webauthn_js(phones: bool) -> String {
+    let set = |js: String, name: &str, on: bool| {
+        js.replacen(
+            &format!("const {name} = false;"),
+            &format!("const {name} = {on};"),
+            1,
+        )
+    };
+    let js = set(WEBAUTHN_JS.into(), "phones", phones);
+    set(js, "replace", cfg!(target_os = "macos"))
+}
+
 /// A site's domain as a prompt shows it: when it's too long, its end stays,
 /// which says whose it is.
-#[cfg(target_os = "linux")]
 fn site_label(domain: &str) -> String {
     const MAX: usize = 48;
     let skip = domain.chars().count().saturating_sub(MAX);
@@ -1025,10 +1037,8 @@ struct Browser {
     picks: Vec<Pick>,
     /// `gD`: the tab strip shows each page's load timings, until quill quits.
     timings_pinned: bool,
-    #[cfg(target_os = "linux")]
     key: Option<KeyRequest>,
-    /// Bumped for each security key request.
-    #[cfg(target_os = "linux")]
+    /// Bumped for each passkey or security key request.
     key_token: u64,
     /// What the private tabs share, while there are any.
     #[cfg(target_os = "macos")]
@@ -1133,9 +1143,7 @@ impl Browser {
             actions: serde_json::from_str(ACTIONS_JSON).expect("assets/actions.json"),
             picks: Vec::new(),
             timings_pinned: false,
-            #[cfg(target_os = "linux")]
             key: None,
-            #[cfg(target_os = "linux")]
             key_token: 0,
             #[cfg(target_os = "macos")]
             private_store: None,
@@ -1164,6 +1172,7 @@ impl Browser {
             });
             let (config, content) =
                 platform::tab_configuration(DATA_STORE_ID, store, INJECT_JS, on_page_msg);
+            self.add_webauthn(&content);
             let builder = WebViewBuilder::new()
                 .with_webview_configuration(config)
                 .with_url(START_URL)
@@ -1221,9 +1230,7 @@ impl Browser {
         #[cfg(target_os = "linux")]
         let content = platform::tab_content(&webview.webview(), INJECT_JS, on_page_msg);
         #[cfg(target_os = "linux")]
-        if self.config.security_keys.enabled {
-            platform::add_security_keys(&content, WEBAUTHN_JS, WEBAUTHN_BRIDGE_JS);
-        }
+        self.add_webauthn(&content);
         let headers = platform::HeadersSlot::default();
         let redirects = platform::RedirectsSlot::default();
         let nav_guard = platform::guard_navigation(
@@ -1389,7 +1396,6 @@ impl Browser {
         {
             self.cancel_find();
         }
-        #[cfg(target_os = "linux")]
         if (self.key.as_ref()).is_some_and(|k| k.tab != self.current.tabs[index].id) {
             self.cancel_key();
             self.hide_key();
@@ -1784,10 +1790,16 @@ impl Browser {
             }
             #[cfg(target_os = "linux")]
             PickAction::Account(i) => {
-                if let Some(key) = &self.key {
-                    key.running.answer(webauthn::Answer::Account(i));
+                if let Some(KeyRequest {
+                    running: Running::Key(key),
+                    ..
+                }) = &self.key
+                {
+                    key.answer(webauthn::Answer::Account(i));
                 }
             }
+            #[cfg(target_os = "linux")]
+            PickAction::KeyOnPhone(phone) => self.choose_key(phone),
         }
     }
 
@@ -1973,7 +1985,6 @@ impl Browser {
 
     fn show_cmdline(&mut self, target: CmdTarget, js: &str) {
         self.cancel_find();
-        #[cfg(target_os = "linux")]
         if !target.is_key() {
             self.cancel_key();
         }
@@ -2084,57 +2095,166 @@ impl Browser {
         let _ = self.current.tabs[self.current.active].webview.focus();
     }
 
-    /// Starts a page's security key request, or refuses it at once.
-    #[cfg(target_os = "linux")]
+    /// Lets a new tab's pages use passkeys and security keys, if they're on.
+    fn add_webauthn(&self, content: &platform::ContentController) {
+        if self.phones() || self.security_keys() {
+            let page = webauthn_js(self.phones());
+            platform::add_webauthn(content, &page, WEBAUTHN_BRIDGE_JS);
+        }
+    }
+
+    /// Whether pages can use USB security keys.
+    fn security_keys(&self) -> bool {
+        cfg!(target_os = "linux") && self.config.security_keys.enabled
+    }
+
+    /// Whether pages can use passkeys on a phone.
+    fn phones(&self) -> bool {
+        self.config.passkeys.enabled && phone::helper().is_some()
+    }
+
+    /// Starts a page's passkey or security key request, or refuses it at once.
     fn start_key(&mut self, tab: u64, request: webauthn::Request) {
+        if let Err(e) = self.try_start_key(tab, &request) {
+            eprintln!("{APP_NAME}: refused a passkey request: {}", e.message);
+            self.reply_key(tab, &request.origin, &request.id, Err(e.name), false);
+        }
+    }
+
+    fn try_start_key(
+        &mut self,
+        tab: u64,
+        request: &webauthn::Request,
+    ) -> Result<(), webauthn::Failure> {
         use webauthn::Failure;
+        let phones = self.phones();
+        let keys = self.security_keys();
+        if !phones && !keys {
+            return Err(Failure::refused("passkeys and security keys are off"));
+        }
+        let active = self.index_of(tab) == Some(self.current.active);
+        if !active || self.cmdline_target.is_some() {
+            // Never takes the command line from someone typing in it.
+            return Err(Failure::refused("quill is busy"));
+        }
         let Some(page) = self.live_tab(tab) else {
-            return;
+            return Err(Failure::refused("the page is gone"));
         };
         let webview = page.webview.webview();
         let url = page.webview.url().unwrap_or_default();
-        let active = self.index_of(tab) == Some(self.current.active);
-        let job = if !self.config.security_keys.enabled {
-            Err(Failure::refused("security keys are off"))
-        } else if !active || self.cmdline_target.is_some() {
-            // Never takes the command line from someone typing in it.
-            Err(Failure::refused("quill is busy"))
-        } else if url.starts_with("https:")
+        if url.starts_with("https:")
             && platform::page_trust(&webview).and_then(|t| t.trusted) != Some(true)
         {
-            Err(Failure::new_security(
+            return Err(Failure::new_security(
                 "this page's certificate isn't trusted",
-            ))
-        } else {
-            webauthn::prepare(&request, &url)
-        };
-        let job = match job {
-            Ok(job) => job,
-            Err(e) => {
-                eprintln!("{APP_NAME}: refused a security key request: {}", e.message);
-                return self.reply_key(tab, &request.origin, &request.id, Err(e.name), false);
-            }
-        };
+            ));
+        }
+        webauthn::check_page(request, &url)?;
         self.key_token += 1;
-        let (token, proxy) = (self.key_token, self.proxy.clone());
-        let (site, creates) = (site_label(&job.rp_id), job.creates());
-        let running = security_key::start(job, move |step| {
-            let _ = proxy.send_event(UserEvent::Key { token, step });
-        });
+        #[cfg(target_os = "linux")]
+        if keys {
+            let job = key_job::prepare(request)?;
+            let (site, creates) = (site_label(&job.rp_id), job.creates());
+            if !phones {
+                let running = self.run_security_key(job);
+                self.set_key(tab, request, site, running);
+                self.show_key("looking for a security key…", "wait");
+                return Ok(());
+            }
+            let purpose = if creates { "register" } else { "sign in" };
+            let prompt = format!("{site}: {purpose} with");
+            self.set_key(
+                tab,
+                request,
+                site,
+                Running::Choosing(Box::new((job, request.clone()))),
+            );
+            self.picks = [
+                ("a phone, by scanning a code", true),
+                ("a security key", false),
+            ]
+            .map(|(title, phone)| Pick {
+                kind: String::new(),
+                title: title.into(),
+                detail: String::new(),
+                action: PickAction::KeyOnPhone(phone),
+            })
+            .into();
+            self.show_picks(CmdTarget::KeyAccount, &prompt);
+            return Ok(());
+        }
+        let running = self.run_phone(request)?;
+        self.set_key(tab, request, String::new(), running);
+        self.show_key("getting a code for your phone…", "wait");
+        Ok(())
+    }
+
+    fn set_key(&mut self, tab: u64, request: &webauthn::Request, site: String, running: Running) {
         self.key = Some(KeyRequest {
-            token,
+            token: self.key_token,
             tab,
-            id: request.id,
-            origin: request.origin,
+            id: request.id.clone(),
+            origin: request.origin.clone(),
             site,
-            creates,
+            creates: request.creates(),
             running,
         });
-        self.show_key("looking for a security key…", "wait");
+    }
+
+    fn run_phone(&self, request: &webauthn::Request) -> Result<Running, webauthn::Failure> {
+        let (token, proxy) = (self.key_token, self.proxy.clone());
+        let failed = |_| webauthn::Failure::refused("the passkey helper doesn't start");
+        let helper = phone::helper().ok_or(()).map_err(failed)?;
+        let report = move |step| {
+            let _ = proxy.send_event(UserEvent::Key { token, step });
+        };
+        phone::start(&helper, request, report)
+            .map(Running::Phone)
+            .map_err(|_| failed(()))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn run_security_key(&self, job: key_job::Job) -> Running {
+        let (token, proxy) = (self.key_token, self.proxy.clone());
+        Running::Key(security_key::start(job, move |step| {
+            let _ = proxy.send_event(UserEvent::Key { token, step });
+        }))
+    }
+
+    /// Goes on with the request once the user chose what to answer it with.
+    #[cfg(target_os = "linux")]
+    fn choose_key(&mut self, phone: bool) {
+        let Some(mut key) = self.key.take() else {
+            return;
+        };
+        let Running::Choosing(waiting) = key.running else {
+            return;
+        };
+        let (job, request) = *waiting;
+        let started = if phone {
+            self.run_phone(&request)
+        } else {
+            Ok(self.run_security_key(job))
+        };
+        match started {
+            Ok(running) => {
+                key.running = running;
+                self.key = Some(key);
+                let text = if phone {
+                    "getting a code for your phone…"
+                } else {
+                    "looking for a security key…"
+                };
+                self.show_key(text, "wait");
+            }
+            Err(e) => {
+                self.reply_key(key.tab, &key.origin, &key.id, Err(e.name), false);
+                self.note(&e.message);
+            }
+        }
     }
 
     /// Answers a page's request, if the tab still shows a page of `origin`.
-    #[cfg(target_os = "linux")]
     fn reply_key(
         &mut self,
         tab: u64,
@@ -2149,10 +2269,14 @@ impl Browser {
         }
     }
 
-    /// Shows a security key request's state in the command line. `mode` is
-    /// "pin" (asks for one), "wait" or "done" (any answer closes it).
-    #[cfg(target_os = "linux")]
+    /// Shows a request's state in the command line. `mode` is "pin" (asks for
+    /// one), "wait" or "done" (any answer closes it).
     fn show_key(&mut self, text: &str, mode: &str) {
+        self.show_key_code(text, mode, None);
+    }
+
+    /// The same, with a QR code above it.
+    fn show_key_code(&mut self, text: &str, mode: &str, code: Option<webauthn::QrCode>) {
         let (site, token) = self
             .key
             .as_ref()
@@ -2162,21 +2286,27 @@ impl Browser {
         } else {
             format!("{site}: {text}")
         };
+        let rows = if code.is_some() { QR_ROWS } else { 0 };
         let js = format!(
-            "openKey({}, {}, {token})",
+            "openKey({}, {}, {token}, {})",
             serde_json::json!(text),
-            serde_json::json!(mode)
+            serde_json::json!(mode),
+            code.map_or(serde_json::Value::Null, |c| {
+                serde_json::json!({ "size": c.size, "modules": c.modules })
+            })
         );
-        if self.cmdline_target == Some(CmdTarget::Key) {
-            let _ = self.cmdline.evaluate_script(&js);
-        } else {
-            self.show_cmdline(CmdTarget::Key, &js);
+        if self.cmdline_target != Some(CmdTarget::Key) {
+            self.show_cmdline(CmdTarget::Key, "");
         }
+        if self.cmdline_rows != rows {
+            self.cmdline_rows = rows;
+            let _ = self.cmdline.set_bounds(cmdline_bounds(&self.window, rows));
+        }
+        let _ = self.cmdline.evaluate_script(&js);
     }
 
-    /// Ends the security key request in progress, if there is one. Leaves the
+    /// Ends the passkey or security key request in progress, if there is one. Leaves the
     /// command line as it is.
-    #[cfg(target_os = "linux")]
     fn cancel_key(&mut self) {
         if let Some(key) = self.key.take() {
             self.reply_key(key.tab, &key.origin, &key.id, Err("NotAllowedError"), true);
@@ -2185,35 +2315,43 @@ impl Browser {
 
     /// Ends the request because its page did. The prompt stays, taking what's
     /// still being typed: the rest of a PIN must not land in the page.
-    #[cfg(target_os = "linux")]
     fn withdraw_key(&mut self) {
         self.show_key("the page cancelled its request · Esc closes", "done");
         self.cancel_key();
     }
 
-    /// Closes the command line if it's showing a security key request.
-    #[cfg(target_os = "linux")]
+    /// Closes the command line if it's showing a passkey or security key request.
     fn hide_key(&mut self) {
         if self.cmdline_target.is_some_and(CmdTarget::is_key) {
             self.close_cmdline();
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn key_step(&mut self, token: u64, step: webauthn::Progress) {
         use webauthn::Progress;
-        let Some(key) = self.key.as_ref().filter(|k| k.token == token) else {
+        let Some(key) = self.key.as_mut().filter(|k| k.token == token) else {
             return;
         };
         let purpose = if key.creates { "register" } else { "sign in" };
         match step {
+            Progress::Scan { site, code } => {
+                key.site = site_label(&site);
+                let text = format!("scan with your phone to {purpose} · Esc cancels");
+                self.show_key_code(&text, "wait", Some(code));
+            }
+            Progress::Connecting => self.show_key("connecting to your phone…", "wait"),
+            Progress::Approve => self.show_key(&format!("{purpose} on your phone"), "wait"),
+            #[cfg(target_os = "linux")]
             Progress::Insert => {
                 self.show_key(&format!("plug in your security key to {purpose}"), "wait")
             }
+            #[cfg(target_os = "linux")]
             Progress::Choose => self.show_key("touch the security key you want to use", "wait"),
+            #[cfg(target_os = "linux")]
             Progress::Touch => {
                 self.show_key(&format!("touch your security key to {purpose}"), "wait")
             }
+            #[cfg(target_os = "linux")]
             Progress::Pin { wrong, tries_left } => {
                 let tries = match tries_left {
                     Some(1) => ", 1 try left".to_string(),
@@ -2228,6 +2366,7 @@ impl Browser {
                 };
                 self.show_key(&ask, "pin");
             }
+            #[cfg(target_os = "linux")]
             Progress::Accounts(names) => {
                 let prompt = format!("{}: sign in as", key.site);
                 self.picks = names
@@ -2538,7 +2677,6 @@ impl Browser {
                     }
                     return true;
                 }
-                #[cfg(target_os = "linux")]
                 let cmd = match cmd {
                     Ok(PageCmd::Webauthn(request)) => {
                         self.start_key(tab, request);
@@ -2712,7 +2850,6 @@ impl Browser {
                         None => self.note("no previous session"),
                     },
                     Ok(PageCmd::LoadStats(_)) => {}
-                    #[cfg(target_os = "linux")]
                     Ok(PageCmd::Webauthn(_) | PageCmd::WebauthnAbort { .. }) => {}
                     Ok(PageCmd::FindCount(count)) => {
                         let label = find_label(count.current, count.total, count.capped);
@@ -2777,8 +2914,9 @@ impl Browser {
                         }
                         Some(CmdTarget::Session(edit)) => self.submit_session(edit, text.trim()),
                         Some(CmdTarget::Pick) | None => {}
+                        Some(CmdTarget::Key) => {}
                         #[cfg(target_os = "linux")]
-                        Some(CmdTarget::Key | CmdTarget::KeyAccount) => {}
+                        Some(CmdTarget::KeyAccount) => {}
                     }
                 }
                 Ok(CmdLineMsg::Complete { text }) => match self.cmdline_target {
@@ -2805,8 +2943,10 @@ impl Browser {
                 }
                 #[cfg(target_os = "linux")]
                 Ok(CmdLineMsg::Pin { token, text }) => {
-                    if let Some(key) = self.key.as_ref().filter(|k| k.token == token) {
-                        key.running.answer(webauthn::Answer::Pin(text));
+                    if let Some(key) = self.key.as_ref().filter(|k| k.token == token)
+                        && let Running::Key(key) = &key.running
+                    {
+                        key.answer(webauthn::Answer::Pin(text));
                         self.show_key("checking the PIN…", "wait");
                     }
                 }
@@ -2823,7 +2963,6 @@ impl Browser {
                 }
                 Ok(CmdLineMsg::Cancel) => {
                     self.cancel_find();
-                    #[cfg(target_os = "linux")]
                     self.cancel_key();
                     self.close_cmdline();
                 }
@@ -2855,10 +2994,8 @@ impl Browser {
                     self.tab_changed(tab);
                 }
             }
-            #[cfg(target_os = "linux")]
             UserEvent::Key { token, step } => self.key_step(token, step),
             UserEvent::Committed { tab, url } => {
-                #[cfg(target_os = "linux")]
                 if self.key.as_ref().is_some_and(|k| k.tab == tab) {
                     self.withdraw_key();
                 }
@@ -3162,6 +3299,17 @@ mod tests {
     };
     use crate::config::{Search, tests::example};
     use crate::platform::{self, Target, Verdict, parses_as_url};
+
+    #[test]
+    fn the_page_script_is_told_what_works() {
+        let js = super::webauthn_js(true);
+        assert!(js.contains("const phones = true;"));
+        assert_eq!(
+            js.contains("const replace = true;"),
+            cfg!(target_os = "macos")
+        );
+        assert!(super::webauthn_js(false).contains("const phones = false;"));
+    }
 
     /// The palette, the key popups and the keys themselves all come from
     /// actions.json: each action needs its code in inject.js, and no key two meanings.

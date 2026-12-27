@@ -6,6 +6,8 @@
   html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; }
   body { display: flex; flex-direction: column; justify-content: flex-end; font: 14px ui-monospace, Menlo, monospace; }
   #list { border-bottom: 1px solid #333; flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+  #list.qr { flex: 1 1 auto; background: #fff; }
+  .qr canvas { display: block; height: 100%; margin: auto; image-rendering: pixelated; }
   .row { display: flex; gap: 12px; height: 24px; flex: none; align-items: center; padding: 0 10px; color: #bdbdbd; cursor: default; }
   .row.sel { background: #2f4f7a; color: #fff; }
   .row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -44,7 +46,7 @@
   // Searching the page (/): no completions, the query goes to the page as typed.
   const FIND_DELAY_MS = 80;
   let finding = false, findTimer = null;
-  // A security key request: "pin" takes one, "wait" and "done" only show text
+  // A passkey or security key request: "pin" takes one, "wait" and "done" only show text
   // and swallow what's typed. A PIN goes nowhere but in its own message.
   let keyMode = null, keyToken = 0;
   // Same rule as resolve_input: the first word is an engine key and text follows.
@@ -133,8 +135,24 @@
     finding = true;
     label.textContent = "/";
   };
-  window.openKey = (text, mode, token) => {
+  // Always black on white, with the border of 4 squares that scanners need.
+  const drawCode = ({ size, modules }) => {
+    const bits = atob(modules);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size + 8;
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, size + 8, size + 8);
+    g.fillStyle = "#000";
+    for (let i = 0; i < size * size; i++) {
+      if (bits.charCodeAt(i >> 3) & (0x80 >> (i & 7))) g.fillRect((i % size) + 4, Math.floor(i / size) + 4, 1, 1);
+    }
+    list.className = "qr";
+    list.replaceChildren(canvas);
+  };
+  window.openKey = (text, mode, token, code) => {
     openCmd("", "", []);
+    if (code) drawCode(code);
     keyMode = mode;
     keyToken = token;
     label.textContent = text;

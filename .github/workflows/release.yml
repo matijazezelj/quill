@@ -80,7 +80,7 @@ jobs:
           ditto -x -k unsigned.zip .
           codesign --verify --deep --strict "$APP"
 
-      - name: Sign Sparkle and quill with Developer ID
+      - name: Sign Sparkle, the passkey helper and quill with Developer ID
         env:
           P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
           P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
@@ -107,7 +107,7 @@ jobs:
 
           framework="$APP/Contents/Frameworks/Sparkle.framework"
           nested="$framework/Versions/B"
-          for item in "$nested"/XPCServices/*.xpc "$nested/Autoupdate" "$nested/Updater.app" "$framework" "$APP"; do
+          for item in "$nested"/XPCServices/*.xpc "$nested/Autoupdate" "$nested/Updater.app" "$framework" "$APP/Contents/Helpers/quill-passkey" "$APP"; do
             codesign --force --options runtime --timestamp --sign "$identity" "$item"
           done
           codesign --verify --deep --strict --verbose=2 "$APP"
@@ -220,7 +220,7 @@ jobs:
       - name: Build AppImage, DEB and RPM
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libfido2-dev desktop-file-utils rpm squashfs-tools libarchive-tools
+          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libfido2-dev libdbus-1-dev desktop-file-utils rpm squashfs-tools libarchive-tools
           scripts/package-linux.sh
 
       - name: Build Arch package from the checked local DEB

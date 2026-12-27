@@ -64,7 +64,7 @@ async fn ask(
     // Transient: the phone isn't remembered.
     let device = PxpQrCodeDevice::new_transient(hint, PxpTransports::CloudAssistedOnly)
         .map_err(|_| Failure::PHONE)?;
-    let qr = qr(&device.qr_code.to_string())?;
+    let qr = qr(&request.rp_id, &device.qr_code.to_string())?;
 
     let (sender, mut updates) = mpsc::unbounded_channel();
     let tunnel = tunnel.insert(pxp::connect(device, Updates(sender)));
@@ -103,7 +103,7 @@ fn failure(e: &PxpError) -> Failure {
     }
 }
 
-fn qr(payload: &str) -> Result<Event, Failure> {
+fn qr(site: &str, payload: &str) -> Result<Event, Failure> {
     let code =
         QrCode::with_error_correction_level(payload, EcLevel::L).map_err(|_| Failure::PHONE)?;
     let mut bits = vec![0u8; code.width().pow(2).div_ceil(8)];
@@ -113,6 +113,7 @@ fn qr(payload: &str) -> Result<Event, Failure> {
         }
     }
     Ok(Event::Qr {
+        site: site.into(),
         size: code.width(),
         modules: BASE64_STANDARD.encode(bits),
     })
@@ -125,7 +126,7 @@ mod tests {
     #[test]
     fn the_qr_code_reads_back() {
         let payload = format!("FIDO:/{}", "0123456789".repeat(17));
-        let Ok(Event::Qr { size, modules }) = qr(&payload) else {
+        let Ok(Event::Qr { size, modules, .. }) = qr("example.com", &payload) else {
             panic!("no code")
         };
         let bits = BASE64_STANDARD.decode(modules).unwrap();

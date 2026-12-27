@@ -12,6 +12,12 @@ default = "https://duckduckgo.com/?q={}"
 # Float a playing video inside quill when switching tabs.
 auto_pip = true
 
+# Lets https pages use a passkey on your phone: scan the code quill shows. Needs
+# Bluetooth on both. Experimental. After changing it, SPC R applies it to tabs
+# opened from then on.
+[passkeys]
+enabled = false
+
 # Linux only: lets https pages use a USB security key (WebAuthn). Experimental.
 # After changing it, SPC R applies it to tabs opened from then on.
 [security_keys]

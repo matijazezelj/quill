@@ -59,6 +59,7 @@ fn closing_stdin_cancels() {
     stdout.read_line(&mut line).unwrap();
     let qr: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(qr["event"], "qr");
+    assert_eq!(qr["site"], "example.com");
     assert!(qr["size"].as_u64().unwrap() >= 21);
 
     let start = Instant::now();

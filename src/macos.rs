@@ -72,17 +72,55 @@ define_class!(
             message: &WKScriptMessage,
         ) {
             // SAFETY: WebKit calls this on the main thread with a live message;
-            // frameInfo, isMainFrame and body are plain getters on it.
-            let (main_frame, body) = unsafe { (message.frameInfo().isMainFrame(), message.body()) };
+            // these are all plain getters on it.
+            let (main_frame, origin, body) = unsafe {
+                let frame = message.frameInfo();
+                let origin = frame.securityOrigin();
+                let origin = (origin.protocol(), origin.host(), origin.port());
+                (frame.isMainFrame(), origin, message.body())
+            };
             if !main_frame {
                 return;
             }
             if let Ok(body) = body.downcast::<NSString>() {
-                (this.ivars().on_message)(body.to_string());
+                let body = body.to_string();
+                let (scheme, host, port) = origin;
+                let origin = serialize_origin(&scheme.to_string(), &host.to_string(), port);
+                if origin_allows(&body, origin.as_deref()) {
+                    (this.ivars().on_message)(body);
+                }
             }
         }
     }
 );
+
+/// An origin as scripts see it in `self.origin`, from WKSecurityOrigin's parts.
+/// WebKit gives port 0 for the scheme's default. None without a host.
+fn serialize_origin(scheme: &str, host: &str, port: isize) -> Option<String> {
+    if scheme.is_empty() || host.is_empty() {
+        return None;
+    }
+    Some(match (scheme, port) {
+        (_, 0) | ("https", 443) | ("http", 80) => format!("{scheme}://{host}"),
+        _ => format!("{scheme}://{host}:{port}"),
+    })
+}
+
+/// Whether to pass on a message from the page. A passkey request must name the
+/// origin WebKit reports for the frame; other commands don't carry one. What
+/// can't be read here is dropped, so it can't mean something else later.
+fn origin_allows(message: &str, origin: Option<&str>) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        cmd: String,
+        origin: Option<String>,
+    }
+    match serde_json::from_str::<Head>(message) {
+        Ok(head) if head.cmd == "webauthn" => origin.is_some() && head.origin.as_deref() == origin,
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
 
 type Policy = Box<dyn Fn(&str, Target) -> Verdict>;
 
@@ -918,6 +956,26 @@ pub fn tab_configuration(
     }
 }
 
+/// Adds the passkey scripts to a tab's main frame: `page` in the page's own
+/// world, `bridge` in quill's, where it can post to the message handler.
+pub fn add_webauthn(content: &ContentController, page: &str, bridge: &str) {
+    let mtm = MainThreadMarker::new().expect("passkey scripts off the main thread");
+    // SAFETY: on the main thread (checked above) with a live controller.
+    unsafe {
+        let quill = WKContentWorld::worldWithName(&NSString::from_str(WORLD_NAME), mtm);
+        for (source, world) in [(bridge, quill), (page, WKContentWorld::pageWorld(mtm))] {
+            let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                WKUserScript::alloc(mtm),
+                &NSString::from_str(source),
+                WKUserScriptInjectionTime::AtDocumentStart,
+                true,
+                &world,
+            );
+            content.addUserScript(&script);
+        }
+    }
+}
+
 // The Sparkle driver is linked only into distribution builds.
 pub fn start_updates(window: &tao::window::Window) {
     use tao::platform::macos::WindowExtMacOS;
@@ -926,5 +984,79 @@ pub fn start_updates(window: &tao::window::Window) {
         unsafe {
             let _: () = msg_send![driver, startWithWindow: window.ns_window().cast::<AnyObject>()];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origins_match_self_origin() {
+        let origin = |s, h, p| serialize_origin(s, h, p);
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            origin("https", "example.com", 0),
+            some("https://example.com")
+        );
+        assert_eq!(
+            origin("https", "example.com", 443),
+            some("https://example.com")
+        );
+        assert_eq!(
+            origin("https", "example.com", 8443),
+            some("https://example.com:8443")
+        );
+        assert_eq!(
+            origin("https", "example.com", 80),
+            some("https://example.com:80")
+        );
+        assert_eq!(
+            origin("http", "localhost", 8080),
+            some("http://localhost:8080")
+        );
+        assert_eq!(origin("http", "localhost", 0), some("http://localhost"));
+        assert_eq!(origin("file", "", 0), None);
+        assert_eq!(origin("", "", 0), None);
+    }
+
+    #[test]
+    fn passkey_requests_must_name_the_frames_origin() {
+        let here = Some("https://example.com");
+        let ask = |rest: &str| format!(r#"{{"cmd":"webauthn","id":1{rest}}}"#);
+        assert!(origin_allows(
+            &ask(r#","origin":"https://example.com""#),
+            here
+        ));
+        for refused in [
+            r#","origin":"https://bank.example""#,
+            r#","origin":"https://example.com:8443""#,
+            r#","origin":"null""#,
+            r#","origin":null"#,
+            r#","origin":"https://example.com","origin":"https://bank.example""#,
+            "",
+        ] {
+            assert!(!origin_allows(&ask(refused), here), "{refused}");
+        }
+        assert!(!origin_allows(&ask(""), None));
+        assert!(!origin_allows(
+            &ask(r#","origin":"https://example.com""#),
+            None
+        ));
+        // The same command, written differently.
+        let escaped = r#"{"cmd":"web\u0061uthn","origin":"https://bank.example"}"#;
+        assert!(!origin_allows(escaped, here));
+        assert!(!origin_allows(
+            r#"{"cmd":7,"origin":"https://bank.example"}"#,
+            here
+        ));
+        assert!(!origin_allows("nonsense", here));
+    }
+
+    #[test]
+    fn other_commands_pass_whatever_the_origin() {
+        let msg = r#"{"cmd":"find_count","current":3,"total":17,"capped":false,"done":true}"#;
+        assert!(origin_allows(msg, Some("https://example.com")));
+        assert!(origin_allows(msg, None));
     }
 }

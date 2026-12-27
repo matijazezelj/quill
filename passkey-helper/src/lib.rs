@@ -49,6 +49,8 @@ pub enum Event {
     /// in the highest bit, 1 for black. The white border is quill's to add.
     /// It holds a one-time secret, so it must not be logged.
     Qr {
+        /// The domain whose passkeys the page may use.
+        site: String,
         size: usize,
         modules: String,
     },
@@ -63,8 +65,12 @@ pub enum Event {
 impl Event {
     pub fn to_json(&self) -> Value {
         match self {
-            Event::Qr { size, modules } => {
-                json!({ "event": "qr", "size": size, "modules": modules })
+            Event::Qr {
+                site,
+                size,
+                modules,
+            } => {
+                json!({ "event": "qr", "site": site, "size": size, "modules": modules })
             }
             Event::Connecting => json!({ "event": "connecting" }),
             Event::Approve => json!({ "event": "approve" }),

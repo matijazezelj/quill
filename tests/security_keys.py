@@ -121,17 +121,21 @@ def verify(credential, key):
     return json.loads(client_data)
 
 
+def build_fake_fido2(home):
+    sp.run(
+        ["cc", "-shared", "-fPIC", "-Wall", "-Wl,-soname,libfido2.so.1", "-o", str(home / "libfido2.so.1"),
+         str(Path(__file__).with_name("fake_fido2.c")), "-lcrypto"],
+        check=True,
+    )
+
+
 def check(binary, home, origin):
     runtime = home / "run"
     runtime.mkdir(mode=0o700)
     log, plugged, touch_file = home / "fake.log", home / "keys", home / "touch"
     log.touch()
     plugged.write_text("2")
-    sp.run(
-        ["cc", "-shared", "-fPIC", "-Wall", "-Wl,-soname,libfido2.so.1", "-o", str(home / "libfido2.so.1"),
-         str(Path(__file__).with_name("fake_fido2.c")), "-lcrypto"],
-        check=True,
-    )
+    build_fake_fido2(home)
     outside = ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS")
     env = {k: v for k, v in os.environ.items() if k not in outside}
     env.update(
@@ -161,8 +165,10 @@ def check(binary, home, origin):
         return log.read_text().count(event + " ")
 
     def keys(*args):
-        # Each run brings its own keymap, which quill needs a moment to load.
-        sp.run(["wtype", "-s", "300", *args], env=env, check=True, timeout=10)
+        # Each run brings its own keyboard and keymap, and the first key can get
+        # lost while quill takes them in: let that be a Shift.
+        first = ["-s", "300", "-k", "Shift_L", "-s", "300"]
+        sp.run(["wtype", *first, *args], env=env, check=True, timeout=10)
 
     def control(cmd, **params):
         with socket.socket(socket.AF_UNIX) as conn:

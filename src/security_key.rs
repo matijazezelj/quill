@@ -1,4 +1,4 @@
-//! Does a `webauthn::Job` with a USB security key, through libfido2, on a
+//! Does a `key_job::Job` with a USB security key, through libfido2, on a
 //! thread of its own that reports each step and waits for PINs.
 //!
 //! All `unsafe` for libfido2 is in the `ffi`, `Device`, `Cred` and `Assertion`
@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use gtk::glib;
 use serde_json::{Value, json};
 
-use crate::webauthn::{Answer, EDDSA, ES256, Failure, Job, Kind, Need, Progress, base64url};
+use crate::key_job::{EDDSA, ES256, Job, Kind, Need, base64url};
+use crate::webauthn::{Answer, Failure, Progress};
 
 /// How long to wait for a key to be plugged in.
 const INSERT_TIMEOUT: Duration = Duration::from_secs(60);

@@ -736,10 +736,10 @@ pub fn tab_content(
     manager
 }
 
-/// Lets the pages of a tab use security keys: `page` runs in the page itself,
+/// Lets the pages of a tab use passkeys and security keys: `page` runs in the page itself,
 /// `bridge` in quill's world, after inject.js's handler is set up there.
 /// Main frames only, so a page in an iframe can't ask.
-pub fn add_security_keys(manager: &ContentController, page: &str, bridge: &str) {
+pub fn add_webauthn(manager: &ContentController, page: &str, bridge: &str) {
     let (frames, at) = (
         UserContentInjectedFrames::TopFrame,
         UserScriptInjectionTime::Start,
