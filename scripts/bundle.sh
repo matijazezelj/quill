@@ -39,6 +39,7 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns $ICONSET -o $APP/Contents/Resources/quill.icns
 scripts/fetch-blocklists.sh $APP/Contents/Resources/blocklists
+python3 -I scripts/licenses.py $APP/Contents/Resources/licenses
 
 cat > $APP/Contents/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -19,6 +19,7 @@ install -Dm755 target/passkey-helper/release/quill-passkey "$app/usr/lib/quill/q
 install -Dm644 packaging/linux/quill.desktop "$app/usr/share/applications/quill.desktop"
 install -Dm644 raycast/assets/icon.png "$app/usr/share/icons/hicolor/512x512/apps/quill.png"
 scripts/fetch-blocklists.sh "$app/usr/share/quill/blocklists"
+python3 -I scripts/licenses.py "$app/usr/share/licenses/quill"
 desktop-file-validate "$app/usr/share/applications/quill.desktop"
 
 rpmbuild -bb --define "_topdir $work/rpm" --define "staging $app" \

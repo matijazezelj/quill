@@ -4,7 +4,7 @@ pkgrel=1
 pkgdesc='Keyboard-driven WebKit browser'
 arch=('x86_64')
 url='https://github.com/matijazezelj/quill'
-license=('LicenseRef-quill')
+license=('MIT' 'LGPL-2.1-or-later' 'MPL-2.0')
 depends=('webkit2gtk-4.1>=2.40' 'gtk3' 'gst-plugins-good' 'libfido2' 'dbus')
 options=('!strip' '!debug')
 source=("$url/releases/download/v$pkgver/quill_${pkgver}-1_amd64.deb")

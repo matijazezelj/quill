@@ -2,6 +2,7 @@
 name = "quill-passkey"
 version = "0.6.2"
 edition = "2024"
+license = "MIT"
 publish = false
 description = "Lets quill use passkeys on a phone, over FIDO hybrid transport"
 

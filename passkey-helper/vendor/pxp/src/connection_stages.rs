@@ -1,3 +1,5 @@
+// Changed for quill on 2026-12-27: Bluetooth L2CAP is built on Linux only.
+// See ../../pxp-macos.patch.
 use ::btleplug::api::{AddressType, BDAddr, PeripheralProperties};
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot, watch};
