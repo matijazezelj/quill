@@ -80,6 +80,11 @@ say("done", response=answer)
 log("answered")
 '''
 
+PAGES["button"] = """const b = document.createElement("button");
+    b.textContent = "Sign in";
+    b.onclick = () => report("button", () => get());
+    document.body.replaceChildren(b);
+    report("cancelled", () => get())"""
 PAGES["blank"] = """post("blank", 1)"""
 PAGES["capabilities"] = """PublicKeyCredential.getClientCapabilities().then((c) => post("capabilities", c.hybridTransport))"""
 
@@ -233,6 +238,19 @@ def check(binary, real, home, origin):
         time.sleep(0.7)
         keys("-k", "Escape")
         assert result("after-key") == {"error": "NotAllowedError"}
+
+        # A link hint counts as doing something. No Shift first, as in keys():
+        # the page would see it. If the first key gets lost, the rest still works.
+        visit("button")
+        asked = count("request")
+        keys("-k", "Escape")
+        assert result("cancelled") == {"error": "NotAllowedError"}
+        hint = ["-s", "300", "f", "-s", "300", "-k", "Escape", "-s", "300", "f", "-s", "300", "a"]
+        sp.run(["wtype", *hint], env=env, check=True, timeout=10)
+        wait_for(lambda: count("request") > asked, "the request after a link hint")
+        time.sleep(0.7)
+        keys("-k", "Escape")
+        assert result("button") == {"error": "NotAllowedError"}
 
         # Another tab in front ends it too.
         cancelled = count("cancelled")

@@ -13,6 +13,10 @@
     window.addEventListener(type, (e) => { if (e.isTrusted) needsUser = false; }, { capture: true, passive: true });
   }
 
+  // A link hint counts too: inject.js keeps its keys from these listeners, and
+  // the click it makes isn't trusted.
+  window.quillUserActed = () => { needsUser = false; };
+
   window.quillKeyReply = (id, reply) => {
     if (reply.cancelled) needsUser = true;
     document.dispatchEvent(new CustomEvent("quill-key-reply", { detail: JSON.stringify({ id, ...reply }) }));

@@ -399,6 +399,7 @@
       showPopup(cut ? "copied link (cut to fit)" : "copied link", [["", url]], { prefix: true });
       return;
     }
+    window.quillUserActed?.();
     if (isEditable(el)) {
       el.focus();
     } else if (el.click) {
