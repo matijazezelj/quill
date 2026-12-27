@@ -1,5 +1,5 @@
 (() => {
-  // macOS only: finds the page's icon and posts it to Rust as a small PNG. Runs in
+  // Finds the page's icon and posts it to Rust as a small PNG. Runs in
   // quill's isolated world, main frame only. The page's own process loads and
   // decodes it, so content blocking, certificate checks and a private tab's
   // storage apply as they do to the page, and quill itself never opens an image

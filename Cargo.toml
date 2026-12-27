@@ -8,6 +8,8 @@ license = "MIT"
 base64 = "=0.23.1"
 directories = "=6.0.0"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
+# Which domain a page may use a security key for.
+publicsuffix = "=2.3.0"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 tao = "=0.38.0"
@@ -25,16 +27,12 @@ objc2 = "=0.6.5"
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFData", "CFDate", "CFDictionary", "CFError", "CFString"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSKeyValueObserving", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUUID"] }
 objc2-security = { version = "=0.3.2", default-features = false, features = ["std", "SecBase", "SecCertificate", "SecCertificateOIDs", "SecTrust"] }
-# The list behind which domain a page may use a security key for.
-publicsuffix = "=2.3.0"
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKContentWorld", "WKUserScript", "WKUserContentController", "WKScriptMessage", "WKScriptMessageHandler", "WKScriptMessageHandlerWithReply", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKPreferences", "WKSecurityOrigin", "WKWebView", "WKContentRuleList", "WKContentRuleListStore", "WKDownload", "WKDownloadDelegate", "block2", "objc2-security"] }
 
 # WebKitGTK: src/linux.rs. Versions are the ones wry and tao use.
 [target.'cfg(target_os = "linux")'.dependencies]
 gio = { version = "=0.22.11", features = ["v2_70"] }
 gtk = "=0.19.0"
-# For the sites' icons, which WebKitGTK hands over as cairo surfaces.
-cairo-rs = { version = "=0.22.11", features = ["png"] }
 soup3 = "=0.9.0"
 webkit2gtk = { version = "=3.1.0", features = ["v2_40"] }
 javascriptcore-rs = "=2.1.0"

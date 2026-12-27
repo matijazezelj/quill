@@ -7,6 +7,7 @@ mod downloads;
 mod external;
 mod fuzzy;
 mod history;
+mod icon;
 mod key_job;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -1245,13 +1246,9 @@ impl Browser {
         let url_watch = platform::watch_url(&webview.webview(), move |url| {
             let _ = p5.send_event(UserEvent::UrlChanged { tab: id, url });
         });
-        platform::watch_icon(
-            &webview.webview(),
-            &data_dir().join("webkit/icons"),
-            move |icon| {
-                let _ = p6.send_event(UserEvent::Icon { tab: id, icon });
-            },
-        );
+        platform::watch_icon(&webview.webview(), move |icon| {
+            let _ = p6.send_event(UserEvent::Icon { tab: id, icon });
+        });
         #[cfg(target_os = "linux")]
         let _ = webview.load_url(START_URL);
         Tab {
