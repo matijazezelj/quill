@@ -100,15 +100,8 @@ fn name(text: &str) -> CString {
     CString::new(text).unwrap_or_default()
 }
 
-/// Whether names directly under `domain` belong to different owners.
-#[cfg(target_os = "linux")]
-fn is_public_suffix(domain: &str) -> bool {
-    // Not soup::tld_get_base_domain: its binding reads freed memory.
-    soup::tld_domain_is_public_suffix(domain)
-}
-
-/// The same from the list quill-passkey uses, as macOS doesn't offer its own.
-#[cfg(target_os = "macos")]
+/// Whether names directly under `domain` belong to different owners, by the list
+/// quill-passkey uses. A top-level domain that isn't on it counts as a suffix.
 fn is_public_suffix(domain: &str) -> bool {
     use publicsuffix::{List, Psl as _};
     static LIST: std::sync::LazyLock<Option<List>> = std::sync::LazyLock::new(|| {
@@ -136,6 +129,10 @@ fn rp_id(origin: &str, asked: Option<&str>) -> Result<String, Failure> {
         "https" => {}
         "http" if host == "localhost" => {}
         _ => return Err(denied("security keys need https")),
+    }
+    // Neither a trailing dot nor an empty label, which the list knows nothing of.
+    if host.split('.').any(str::is_empty) {
+        return Err(denied("security keys need a plain domain name"));
     }
     let Some(asked) = asked.filter(|a| *a != host) else {
         return Ok(host.to_string());
@@ -276,6 +273,32 @@ mod tests {
         for bad in ["A", "AB", "AA==", "+/", "A A"] {
             assert_eq!(from_base64url(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn rp_ids_need_a_known_suffix() {
+        for (host, asked) in [
+            ("evil.corp", "corp"),
+            ("a.b.internal", "internal"),
+            ("printer.home.arpa", "home.arpa"),
+            ("evil.co.uk.", "co.uk."),
+            ("evil.co.uk.", "co.uk"),
+            ("www.example.com.", "example.com."),
+            ("a..example.com", "example.com"),
+        ] {
+            assert!(
+                rp_id(&format!("https://{host}"), Some(asked)).is_err(),
+                "{host} {asked}"
+            );
+        }
+        assert!(rp_id("https://example.com.", None).is_err());
+        assert_eq!(rp_id("https://corp", None).ok().as_deref(), Some("corp"));
+        assert_eq!(
+            rp_id("https://a.b.internal", Some("b.internal"))
+                .ok()
+                .as_deref(),
+            Some("b.internal")
+        );
     }
 
     #[test]
