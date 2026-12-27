@@ -10,7 +10,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gtk::glib;
 use serde_json::{Value, json};
 
 use crate::key_job::{EDDSA, ES256, Job, Kind, Need, base64url};
@@ -26,7 +25,22 @@ const CHOOSE_POLL_MS: c_int = 50;
 /// up on their own sooner.
 const DEVICE_TIMEOUT_MS: c_int = 60_000;
 
+#[cfg(target_os = "macos")]
 fn sha256(data: &[u8]) -> Vec<u8> {
+    unsafe extern "C" {
+        // CommonCrypto, in libSystem.
+        fn CC_SHA256(data: *const u8, len: u32, out: *mut u8) -> *mut u8;
+    }
+    let len = u32::try_from(data.len()).expect("a request is far smaller");
+    let mut out = vec![0; 32];
+    // SAFETY: `data` is `len` bytes long, and a SHA-256 is 32.
+    unsafe { CC_SHA256(data.as_ptr(), len, out.as_mut_ptr()) };
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn sha256(data: &[u8]) -> Vec<u8> {
+    use gtk::glib;
     let mut sum = glib::Checksum::new(glib::ChecksumType::Sha256).expect("GLib has SHA-256");
     sum.update(data);
     sum.digest()
@@ -750,7 +764,16 @@ pub fn start(job: Job, report: impl Fn(Progress) + Send + 'static) -> Running {
 
 #[cfg(test)]
 mod tests {
-    use super::cbor_bytes;
+    use super::{cbor_bytes, sha256};
+
+    #[test]
+    fn sha256_of_abc() {
+        let hex: String = sha256(b"abc").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn cbor_byte_strings() {

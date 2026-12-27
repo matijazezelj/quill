@@ -7,14 +7,12 @@ mod downloads;
 mod external;
 mod fuzzy;
 mod history;
-#[cfg(target_os = "linux")]
 mod key_job;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod phone;
-#[cfg(target_os = "linux")]
 mod security_key;
 mod session;
 mod usage;
@@ -262,19 +260,15 @@ enum PickAction {
     Bookmark(String),
     OpenIn(external::App, String),
     /// One of the accounts a security key has for the site.
-    #[cfg(target_os = "linux")]
     Account(usize),
     /// A phone (or else a security key) for the page's request.
-    #[cfg(target_os = "linux")]
     KeyOnPhone(bool),
 }
 
 /// What's answering a page's request.
 enum Running {
     /// Nothing yet: the user is choosing between a security key and a phone.
-    #[cfg(target_os = "linux")]
     Choosing(Box<(key_job::Job, webauthn::Request)>),
-    #[cfg(target_os = "linux")]
     Key(security_key::Running),
     /// Only held: dropping it cancels.
     Phone(#[expect(dead_code)] phone::Running),
@@ -294,7 +288,6 @@ struct KeyRequest {
     creates: bool,
     /// The user did something in its page meanwhile.
     user_acted: bool,
-    #[cfg_attr(target_os = "macos", expect(dead_code, reason = "held to cancel"))]
     running: Running,
 }
 
@@ -319,30 +312,13 @@ enum Mode {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum CmdLineMsg {
-    Submit {
-        text: String,
-    },
-    Complete {
-        text: String,
-    },
-    Find {
-        text: String,
-    },
-    SwitchTab {
-        tab: u64,
-    },
-    Pick {
-        index: usize,
-    },
-    Delete {
-        index: usize,
-        text: String,
-    },
-    #[cfg(target_os = "linux")]
-    Pin {
-        token: u64,
-        text: String,
-    },
+    Submit { text: String },
+    Complete { text: String },
+    Find { text: String },
+    SwitchTab { tab: u64 },
+    Pick { index: usize },
+    Delete { index: usize, text: String },
+    Pin { token: u64, text: String },
     Cancel,
 }
 
@@ -365,14 +341,12 @@ enum CmdTarget {
     /// What a passkey or security key request is waiting for, or how it ended.
     Key,
     /// Choosing an account on a security key, or between it and a phone, from `Browser::picks`.
-    #[cfg(target_os = "linux")]
     KeyAccount,
 }
 
 impl CmdTarget {
     /// Shows a list to choose from (`Browser::picks`).
     fn picks(self) -> bool {
-        #[cfg(target_os = "linux")]
         if self == CmdTarget::KeyAccount {
             return true;
         }
@@ -380,7 +354,6 @@ impl CmdTarget {
     }
 
     fn is_key(self) -> bool {
-        #[cfg(target_os = "linux")]
         if self == CmdTarget::KeyAccount {
             return true;
         }
@@ -1796,7 +1769,6 @@ impl Browser {
                     self.note(&format!("cannot open in {}", app.name));
                 }
             }
-            #[cfg(target_os = "linux")]
             PickAction::Account(i) => {
                 if let Some(KeyRequest {
                     running: Running::Key(key),
@@ -1806,7 +1778,6 @@ impl Browser {
                     key.answer(webauthn::Answer::Account(i));
                 }
             }
-            #[cfg(target_os = "linux")]
             PickAction::KeyOnPhone(phone) => self.choose_key(phone),
         }
     }
@@ -2113,7 +2084,7 @@ impl Browser {
 
     /// Whether pages can use USB security keys.
     fn security_keys(&self) -> bool {
-        cfg!(target_os = "linux") && self.config.security_keys.enabled
+        self.config.security_keys.enabled
     }
 
     /// Whether pages can use passkeys on a phone.
@@ -2170,7 +2141,6 @@ impl Browser {
         }
         webauthn::check_page(request, &url)?;
         self.key_token += 1;
-        #[cfg(target_os = "linux")]
         if keys {
             let job = key_job::prepare(request)?;
             let (site, creates) = (site_label(&job.rp_id), job.creates());
@@ -2235,7 +2205,6 @@ impl Browser {
             .map_err(|_| failed(()))
     }
 
-    #[cfg(target_os = "linux")]
     fn run_security_key(&self, job: key_job::Job) -> Running {
         let (token, proxy) = (self.key_token, self.proxy.clone());
         Running::Key(security_key::start(job, move |step| {
@@ -2244,7 +2213,6 @@ impl Browser {
     }
 
     /// Goes on with the request once the user chose what to answer it with.
-    #[cfg(target_os = "linux")]
     fn choose_key(&mut self, phone: bool) {
         let Some(mut key) = self.key.take() else {
             return;
@@ -2375,17 +2343,13 @@ impl Browser {
             }
             Progress::Connecting => self.show_key("connecting to your phone…", "wait"),
             Progress::Approve => self.show_key(&format!("{purpose} on your phone"), "wait"),
-            #[cfg(target_os = "linux")]
             Progress::Insert => {
                 self.show_key(&format!("plug in your security key to {purpose}"), "wait")
             }
-            #[cfg(target_os = "linux")]
             Progress::Choose => self.show_key("touch the security key you want to use", "wait"),
-            #[cfg(target_os = "linux")]
             Progress::Touch => {
                 self.show_key(&format!("touch your security key to {purpose}"), "wait")
             }
-            #[cfg(target_os = "linux")]
             Progress::Pin { wrong, tries_left } => {
                 let tries = match tries_left {
                     Some(1) => ", 1 try left".to_string(),
@@ -2400,7 +2364,6 @@ impl Browser {
                 };
                 self.show_key(&ask, "pin");
             }
-            #[cfg(target_os = "linux")]
             Progress::Accounts(names) => {
                 let prompt = format!("{}: sign in as", key.site);
                 self.picks = names
@@ -2969,7 +2932,6 @@ impl Browser {
                         Some(CmdTarget::Session(edit)) => self.submit_session(edit, text.trim()),
                         Some(CmdTarget::Pick) | None => {}
                         Some(CmdTarget::Key) => {}
-                        #[cfg(target_os = "linux")]
                         Some(CmdTarget::KeyAccount) => {}
                     }
                 }
@@ -2995,7 +2957,6 @@ impl Browser {
                         self.pick(index);
                     }
                 }
-                #[cfg(target_os = "linux")]
                 Ok(CmdLineMsg::Pin { token, text }) => {
                     if let Some(key) = self.key.as_ref().filter(|k| k.token == token)
                         && let Running::Key(key) = &key.running

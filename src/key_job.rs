@@ -4,7 +4,8 @@
 
 use std::ffi::CString;
 
-use gtk::glib;
+use base64::Engine as _;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -82,34 +83,12 @@ impl Job {
 }
 
 pub fn base64url(bytes: &[u8]) -> String {
-    glib::base64_encode(bytes)
-        .trim_end_matches('=')
-        .replace('+', "-")
-        .replace('/', "_")
+    BASE64_URL_SAFE_NO_PAD.encode(bytes)
 }
 
 /// Strict: unpadded, and nothing outside the alphabet.
 fn from_base64url(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut bits, mut held) = (0u32, 0);
-    for c in text.bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'-' => 62,
-            b'_' => 63,
-            _ => return None,
-        };
-        bits = bits << 6 | u32::from(v);
-        held += 6;
-        if held >= 8 {
-            held -= 8;
-            out.push((bits >> held) as u8);
-            bits &= (1 << held) - 1;
-        }
-    }
-    (held < 6 && bits == 0).then_some(out)
+    BASE64_URL_SAFE_NO_PAD.decode(text).ok()
 }
 
 /// `text` without NULs, cut to what a key stores.
@@ -119,6 +98,29 @@ fn name(text: &str) -> CString {
         text.pop();
     }
     CString::new(text).unwrap_or_default()
+}
+
+/// Whether names directly under `domain` belong to different owners.
+#[cfg(target_os = "linux")]
+fn is_public_suffix(domain: &str) -> bool {
+    // Not soup::tld_get_base_domain: its binding reads freed memory.
+    soup::tld_domain_is_public_suffix(domain)
+}
+
+/// The same from the list quill-passkey uses, as macOS doesn't offer its own.
+#[cfg(target_os = "macos")]
+fn is_public_suffix(domain: &str) -> bool {
+    use publicsuffix::{List, Psl as _};
+    static LIST: std::sync::LazyLock<Option<List>> = std::sync::LazyLock::new(|| {
+        include_str!("../passkey-helper/public_suffix_list.dat")
+            .parse()
+            .ok()
+    });
+    // Without the list, nothing but a page's own host is allowed.
+    LIST.as_ref().is_none_or(|list| {
+        list.suffix(domain.as_bytes())
+            .is_none_or(|suffix| suffix.as_bytes() == domain.as_bytes())
+    })
 }
 
 /// The domain `origin` may use credentials of: `asked`, when that's its own
@@ -138,11 +140,10 @@ fn rp_id(origin: &str, asked: Option<&str>) -> Result<String, Failure> {
     let Some(asked) = asked.filter(|a| *a != host) else {
         return Ok(host.to_string());
     };
-    // From the host up to the domain asked for, by the system's Public Suffix
+    // From the host up to the domain asked for, by the Public Suffix
     // List: a suffix on the way (co.uk, github.io) is where the site ends.
-    // Not soup::tld_get_base_domain: its binding reads freed memory.
     let mut domain = host;
-    while !soup::tld_domain_is_public_suffix(domain) {
+    while !is_public_suffix(domain) {
         if domain == asked {
             return Ok(asked.to_string());
         }

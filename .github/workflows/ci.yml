@@ -28,6 +28,9 @@ jobs:
       - name: Toolchain
         run: rustup component add clippy rustfmt
 
+      - name: Build libfido2
+        run: scripts/build-libfido2.sh
+
       - name: Format
         run: cargo fmt --check
 

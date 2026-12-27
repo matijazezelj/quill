@@ -26,6 +26,8 @@ The cask and Mac ZIP both install the same Developer ID signed app, notarised by
 
 Requires macOS 15+ (the certificate popup, `g s`, uses Security APIs added in macOS 15), or Linux with WebKitGTK 2.40+ (`webkit2gtk-4.1`), GTK 3, GLib 2.70+, libfido2 and libdbus. See [Linux](#linux) for what differs there.
 
+On macOS, run `scripts/build-libfido2.sh` once before `cargo build`, with cmake and pkg-config installed. It builds libfido2, for USB security keys, and the libcbor and LibreSSL it needs into `target/libfido2`, and `build.rs` links them into quill. `scripts/bundle.sh` does it by itself.
+
 Keep the core browser executable under 8 MB (8,000,000 bytes). CI and packaging check the release executable on macOS and the stripped executable on Linux using `scripts/check-size.sh`. The budget excludes bundled block lists, icons and the updater framework.
 
 ## App bundle
@@ -37,7 +39,7 @@ Local builds are signed ad hoc. The app has the bundle ID `dev.quill.browser` an
 
 WebKit keeps the bundled app's cookies and site data in `~/Library/WebKit/dev.quill.browser/`, while the bare binary (`cargo run`) uses `~/Library/WebKit/quill/`. On its first install the script copies the binary's store into the app's folder (only if that folder doesn't exist yet), so logins carry over once; after that the two are separate. History, session and the control socket are shared, so only one of them can run at a time.
 
-WebKit's own passkeys need Apple's restricted browser entitlement, which quill doesn't have. Passkeys on a phone work instead, as an experiment: see [Linux](#linux), where they're described.
+WebKit's own passkeys need Apple's restricted browser entitlement, which quill doesn't have. Passkeys on a phone and USB security keys work instead, as experiments: see [Linux](#linux), where they're described.
 
 ## Linux
 
@@ -68,7 +70,7 @@ Everything in this README applies, with these differences:
 - Sound and video need GStreamer's plugins: on Arch `gst-plugins-good` (`sudo pacman -S gst-plugins-good`), plus `gst-plugins-base`, `gst-plugins-bad` and `gst-libav` for more formats. Without them WebKitGTK ends the page's process when an audio element plays (it prints `GStreamer element autoaudiosink not found` first), which takes down ordinary sites such as news front pages, and WebKit's switches for turning media off don't prevent that. `gst-inspect-1.0 --exists autoaudiosink` tells whether the plugin is there. quill loads a page whose process ended again once, and shows a blank page instead if it ends again within a minute.
 - A page that navigates itself to a `blob:` WebKit can't show gets no download: WebKitGTK ends such a download without writing anything. `blob:` and `data:` links with a `download` attribute ("export CSV") are saved as on macOS.
 - Passkeys on a phone work as an experiment, off by default: set `enabled = true` under `[passkeys]` in `config.toml`, press `SPC R` and open the site in a new tab. Scan the code quill shows and approve on the phone. Both need Bluetooth, which only proves the phone is nearby, and the internet: the phone maker's server passes the encrypted messages on, and sees your IP address but not the site. A program of its own does this (`passkey-helper/`), installed as `lib/quill/quill-passkey`. If security keys are on too, quill asks which to use. It covers the same pages as security keys, below.
-- USB security keys such as YubiKeys work as an experiment, off by default. Set `enabled = true` under `[security_keys]` in `config.toml`, press `SPC R` and open the site in a new tab. The prompts (PIN, touch, which account) are in the command line and name the site's domain; Esc cancels. With several keys plugged in, touch the one to use. Set a PIN with another tool first, as quill can't. It covers sites opened over https themselves, not iframes, and has no passkey autofill or attestation (sites aren't told the key's model). No released WebKitGTK supports WebAuthn ([bug 205350](https://bugs.webkit.org/show_bug.cgi?id=205350)), so quill provides it with libfido2 (`src/security_key.rs`). For everything else, `SPC B` hands the page to another browser.
+- USB security keys such as YubiKeys work as an experiment, off by default. Set `enabled = true` under `[security_keys]` in `config.toml`, press `SPC R` and open the site in a new tab. The prompts (PIN, touch, which account) are in the command line and name the site's domain; Esc cancels. With several keys plugged in, touch the one to use. Set a PIN with another tool first, as quill can't. It covers sites opened over https themselves, not iframes, and has no passkey autofill or attestation (sites aren't told the key's model). No released WebKitGTK supports WebAuthn ([bug 205350](https://bugs.webkit.org/show_bug.cgi?id=205350)), and WebKit's own on macOS needs that entitlement, so quill provides it with libfido2 (`src/security_key.rs`): the system's on Linux, a built-in one on macOS. For everything else, `SPC B` hands the page to another browser.
 - `gs` lists the certificates the server sent, so the root is usually missing, and names each by its common name.
 
 ## Releases

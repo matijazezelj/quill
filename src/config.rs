@@ -39,7 +39,7 @@ pub struct Passkeys {
     pub enabled: bool,
 }
 
-/// Security keys for web pages; does something on Linux only.
+/// USB security keys, for web pages.
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct SecurityKeys {

@@ -1,6 +1,6 @@
 //! WebAuthn for pages, as WebKitGTK has none and a WKWebView's only works with
 //! an entitlement Apple rarely gives: what's the same for passkeys on a phone
-//! (src/phone.rs) and USB security keys (src/security_key.rs, Linux only).
+//! (src/phone.rs) and USB security keys (src/security_key.rs).
 //!
 //! assets/webauthn.js gives pages `navigator.credentials.create()` and
 //! `get()`; assets/webauthn-bridge.js, in quill's isolated world, passes what
@@ -74,25 +74,19 @@ pub enum Progress {
     Connecting,
     /// The phone is asking its owner.
     Approve,
-    #[cfg(target_os = "linux")]
     Insert,
     /// Several keys are plugged in: the one touched is used.
-    #[cfg(target_os = "linux")]
     Choose,
-    #[cfg(target_os = "linux")]
     Touch,
-    #[cfg(target_os = "linux")]
     Pin {
         wrong: bool,
         tries_left: Option<i32>,
     },
     /// Several accounts on the key fit; waits for `Answer::Account`.
-    #[cfg(target_os = "linux")]
     Accounts(Vec<String>),
     Done(Result<Value, Failure>),
 }
 
-#[cfg(target_os = "linux")]
 pub enum Answer {
     Pin(String),
     Account(usize),

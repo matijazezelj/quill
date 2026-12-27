@@ -10,6 +10,7 @@ ID=dev.quill.browser
 APP=target/release/quill.app
 VERSION=$(scripts/version.sh)
 
+scripts/build-libfido2.sh
 if [[ ${1:-} == release ]]; then
   scripts/fetch-sparkle.sh
   # Cargo doesn't track changes to object files passed to the linker.

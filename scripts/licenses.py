@@ -40,8 +40,8 @@ To use another pxp, change that folder, run "cargo build --release" in
 passkey-helper and replace the installed quill-passkey.
 
 
-Public Suffix List, in quill-passkey
-------------------------------------
+Public Suffix List, in quill-passkey, and on macOS in quill too
+---------------------------------------------------------------
 Under the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/. The source
 is passkey-helper/public_suffix_list.dat in quill's repository, unchanged from
 https://publicsuffix.org/list/public_suffix_list.dat
@@ -128,6 +128,14 @@ def main():
             if "MIT" not in ids:
                 sys.exit(f"{name} {version} comes without the text of its licence")
             listed[-1] += "\n  no licence file of its own; the MIT licence's terms are in LICENSE"
+
+    if target.endswith("-darwin"):
+        # Linked into quill by build.rs; Linux packages use the system's.
+        for f in sorted((ROOT / "target/libfido2/licenses").iterdir()):
+            text = f.read_text("utf-8").strip("\n")
+            key = " ".join(text.split())
+            texts.setdefault(key, text)
+            users[key].append(f"{f.name}, in quill on macOS")
 
     rule = "=" * 78
     parts = [INTRO, "\nRust crates\n-----------\n" + "\n".join(listed) + "\n"]
