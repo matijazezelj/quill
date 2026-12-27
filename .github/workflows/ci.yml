@@ -1,16 +1,19 @@
-# Format, lint and test every push to master and every pull request.
+# Format, lint and test every push to master, every pull request and every release.
 name: ci
 
 on:
   push:
     branches: [master]
   pull_request:
+  # release.yml runs these checks on the commit it releases.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A release run has its own group, so it can't cancel a push to master.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

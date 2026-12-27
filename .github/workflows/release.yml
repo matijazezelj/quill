@@ -5,6 +5,7 @@
 # The build (cargo and every crate's build script) runs in a job with read-only
 # permissions. Only the publish job, which runs no project code, can write
 # the release and sign the attestation; it checks the build digests first.
+# Nothing is signed or published unless every check in ci.yml passes.
 name: release
 
 on:
@@ -16,6 +17,12 @@ on:
 permissions: {}
 
 jobs:
+  checks:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/master'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   build:
     if: github.event_name == 'push' || github.ref == 'refs/heads/master'
     runs-on: macos-15
@@ -36,13 +43,6 @@ jobs:
             test "$GITHUB_REF_NAME" = "v$version"
           fi
 
-      - name: Check
-        run: |
-          rustup component add clippy rustfmt
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-
       - name: Build and zip
         id: zip
         run: |
@@ -60,7 +60,7 @@ jobs:
           retention-days: 1
 
   notarize:
-    needs: build
+    needs: [checks, build]
     runs-on: macos-15
     timeout-minutes: 45
     permissions: {}
@@ -112,11 +112,13 @@ jobs:
           done
           codesign --verify --deep --strict --verbose=2 "$APP"
           test "$(wc -c < "$APP/Contents/MacOS/quill")" -lt 8000000
-          info=$(codesign --display --verbose=4 "$APP" 2>&1)
-          grep -Fxq "TeamIdentifier=$TEAM_ID" <<< "$info"
-          grep -q '^Authority=Developer ID Application:' <<< "$info"
-          grep -q '^Timestamp=' <<< "$info"
-          grep -q '^CodeDirectory .*runtime' <<< "$info"
+          for item in "$APP/Contents/Helpers/quill-passkey" "$APP"; do
+            info=$(codesign --display --verbose=4 "$item" 2>&1)
+            grep -Fxq "TeamIdentifier=$TEAM_ID" <<< "$info"
+            grep -q '^Authority=Developer ID Application:' <<< "$info"
+            grep -q '^Timestamp=' <<< "$info"
+            grep -q '^CodeDirectory .*runtime' <<< "$info"
+          done
 
       - name: Notarize and staple
         env:
@@ -240,8 +242,11 @@ jobs:
           dpkg-deb -x *.deb "$RUNNER_TEMP/deb"
           image=$(realpath *.AppImage)
           (cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null && test -x squashfs-root/AppRun)
+          test -x "$RUNNER_TEMP/deb/usr/lib/quill/quill-passkey"
           for format in rpm arch squashfs-root; do
             cmp "$RUNNER_TEMP/deb/usr/bin/quill" "$RUNNER_TEMP/$format/usr/bin/quill"
+            test -x "$RUNNER_TEMP/$format/usr/lib/quill/quill-passkey"
+            diff -qr "$RUNNER_TEMP/deb/usr/lib/quill" "$RUNNER_TEMP/$format/usr/lib/quill"
             diff -qr "$RUNNER_TEMP/deb/usr/share" "$RUNNER_TEMP/$format/usr/share"
           done
           echo "sha256=$(sha256sum ./* | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
