@@ -89,7 +89,7 @@ For a hotfix, Cargo version `X.Y.Z+N` maps to release `X.Y.Z.N`. Pushing the tag
 
 Starting with 0.3.2, a separate macOS job checks the build digest, signs Sparkle and quill with Developer ID, submits the app to Apple for notarisation and staples the ticket. Sparkle signs the final ZIP. A signing or notarisation failure blocks publication.
 
-Run **release** manually on `master` to test Apple signing, notarisation and Gatekeeper assessment without publishing or updating Homebrew. The job uses `APPLE_DEVELOPER_ID_P12` (base64), `APPLE_DEVELOPER_ID_P12_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` and `APPLE_API_KEY_P8` (raw PEM or base64) from GitHub Actions secrets.
+Run **release** manually on `master` to test Apple signing, notarisation, Gatekeeper assessment and the Linux packages without publishing or updating Homebrew. The signed app stays on the run's page for a day as the artifact `zip`, for testing. The job uses `APPLE_DEVELOPER_ID_P12` (base64), `APPLE_DEVELOPER_ID_P12_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` and `APPLE_API_KEY_P8` (raw PEM or base64) from GitHub Actions secrets.
 
 ## Data
 

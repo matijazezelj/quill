@@ -251,13 +251,14 @@ def check(binary, real, home, origin):
         visit("discover")
         phone.write_text("approve")
         assert "ok" in result("discover")
+        cancelled = count("cancelled")
         visit("abort")
         assert result("abort") == {"error": "AbortError"}
-        cancelled = count("cancelled")
+        wait_for(lambda: count("cancelled") == cancelled + 1, "the helper to be told")
         visit("discover")
         keys("-k", "Escape")
         assert result("discover") == {"error": "NotAllowedError"}
-        assert count("cancelled") == cancelled + 1
+        wait_for(lambda: count("cancelled") == cancelled + 2, "the helper to be told")
 
         # After Esc the page can't ask again until the user does something.
         visit("again")
