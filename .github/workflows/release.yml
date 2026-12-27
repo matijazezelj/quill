@@ -9,7 +9,7 @@
 name: release
 
 on:
-  # On master, test Apple signing and notarization without publishing.
+  # On master, test Apple signing, notarization and the Linux packages without publishing.
   workflow_dispatch:
   push:
     tags: ["v*"]
@@ -208,7 +208,7 @@ jobs:
           retention-days: 1
 
   linux:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -252,6 +252,7 @@ jobs:
           echo "sha256=$(sha256sum ./* | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
         with:
           name: linux
           path: target/linux/
