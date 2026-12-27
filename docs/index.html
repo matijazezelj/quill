@@ -352,8 +352,8 @@ scripts/install-linux.sh</code></pre>
   document.getElementById('membars').innerHTML = mem.map(([n, v, c]) =>
     `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / top * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
   document.getElementById('limitlist').innerHTML = [
-    'Passkeys work only from your phone, by scanning a code; experimental and off by default. iCloud Keychain on the Mac itself needs Apple\'s restricted browser entitlement',
-    'USB security keys work on sites opened over https, not in iframes; experimental and off by default',
+    'From 0.7.0, passkeys work only from your phone, by scanning a code; experimental and off by default. iCloud Keychain on the Mac itself needs Apple\'s restricted browser entitlement',
+    'From 0.7.0, USB security keys work on sites opened over https, not in iframes; experimental and off by default',
     'No password manager integration yet',
     'No per-site permission prompts yet',
     'Find in page skips iframes and shadow DOM, and matches don\'t span separate blocks or line breaks',
