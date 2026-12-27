@@ -9,6 +9,8 @@
 //! `pxp` logs tunnel addresses and handshake bytes through `tracing`, so
 //! Cargo.toml compiles all of that out.
 
+#[cfg(target_os = "macos")]
+mod bluetooth;
 pub mod ctap;
 pub mod phone;
 pub mod request;

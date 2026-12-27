@@ -50,6 +50,7 @@ fn bad_requests_get_no_qr_code() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS asks to allow Bluetooth first")]
 fn closing_stdin_cancels() {
     let mut child = helper().spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();

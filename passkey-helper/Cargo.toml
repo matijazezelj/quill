@@ -23,6 +23,11 @@ tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt", "sync"
 tracing = { version = "0.1", features = ["max_level_off"] }
 url = "2"
 
+# To check Bluetooth first. The versions pxp uses, so there is one copy of each.
+[target.'cfg(target_os = "macos")'.dependencies]
+btleplug = "0.11.8"
+objc2-core-bluetooth = { version = "0.2.2", default-features = false, features = ["std", "CBManager"] }
+
 [dev-dependencies]
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 # Reads the QR code back.

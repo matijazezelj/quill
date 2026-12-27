@@ -1647,6 +1647,8 @@ name = "quill-passkey"
 version = "0.6.2"
 dependencies = [
  "base64",
+ "btleplug",
+ "objc2-core-bluetooth",
  "p256 0.13.2",
  "publicsuffix",
  "pxp",

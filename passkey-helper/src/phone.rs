@@ -37,9 +37,15 @@ pub async fn run(
 ) {
     let mut tunnel = None;
     let result = tokio::select! {
-        result = ask(request, &mut tunnel, &mut report) => result,
+        result = async {
+            // The limit starts after this, which may wait for the user.
+            #[cfg(target_os = "macos")]
+            let _adapter = crate::bluetooth::ready().await?;
+            timeout(limit, ask(request, &mut tunnel, &mut report))
+                .await
+                .unwrap_or(Err(Failure::TIMEOUT))
+        } => result,
         () = cancelled => Err(Failure::CANCELLED),
-        () = tokio::time::sleep(limit) => Err(Failure::TIMEOUT),
     };
     report(match result {
         Ok(response) => Event::Done(response),
