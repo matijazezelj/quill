@@ -17,7 +17,7 @@ wry = "=0.58.2"
 # WebKit through AppKit: src/macos.rs.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "=0.6.2"
-muda = "=0.22.2"
+muda = "=0.22.3"
 objc2 = "=0.6.5"
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFData", "CFDate", "CFDictionary", "CFError", "CFString"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSKeyValueObserving", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUUID"] }
