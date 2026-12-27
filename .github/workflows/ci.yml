@@ -1,16 +1,19 @@
-# Format, lint and test every push to master and every pull request.
+# Format, lint and test every push to master, every pull request and every release.
 name: ci
 
 on:
   push:
     branches: [master]
   pull_request:
+  # release.yml runs these checks on the commit it releases.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A release run has its own group, so it can't cancel a push to master.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,6 +27,9 @@ jobs:
 
       - name: Toolchain
         run: rustup component add clippy rustfmt
+
+      - name: Build libfido2
+        run: scripts/build-libfido2.sh
 
       - name: Format
         run: cargo fmt --check
@@ -50,7 +56,7 @@ jobs:
       - name: Libraries
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth xdotool dbus-x11 xdg-utils
+          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libfido2-dev xvfb xauth xdotool dbus-x11 xdg-utils sway wtype libssl-dev python3-cryptography
 
       - name: Toolchain
         run: rustup component add clippy
@@ -73,3 +79,49 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: python3 tests/sessions.py target/release/quill
+
+      - name: Security key integration
+        run: /usr/bin/python3 tests/security_keys.py target/release/quill
+
+      - name: Phone passkey integration
+        run: /usr/bin/python3 tests/phone_passkeys.py target/release/quill
+
+      - name: Licences of the dependencies
+        run: python3 -I scripts/licenses.py "$RUNNER_TEMP/licenses"
+
+  check-passkey-helper:
+    # A program of its own, with its own Cargo.lock.
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: passkey-helper
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libdbus-1-dev
+
+      - name: Toolchain
+        run: rustup component add clippy rustfmt
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --lib
+
+      - name: Test over pipes
+        # On macOS this would scan, which needs an app that may use Bluetooth.
+        if: runner.os == 'Linux'
+        run: cargo test --locked --test pipe

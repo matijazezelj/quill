@@ -13,9 +13,13 @@ cargo build --release --locked
 install -Dm755 target/release/quill "$app/usr/bin/quill"
 strip "$app/usr/bin/quill"
 scripts/check-size.sh "$app/usr/bin/quill"
+# The passkey helper is its own crate with its own lock file.
+cargo build --release --locked --manifest-path passkey-helper/Cargo.toml --target-dir target/passkey-helper
+install -Dm755 target/passkey-helper/release/quill-passkey "$app/usr/lib/quill/quill-passkey"
 install -Dm644 packaging/linux/quill.desktop "$app/usr/share/applications/quill.desktop"
 install -Dm644 raycast/assets/icon.png "$app/usr/share/icons/hicolor/512x512/apps/quill.png"
 scripts/fetch-blocklists.sh "$app/usr/share/quill/blocklists"
+python3 -I scripts/licenses.py "$app/usr/share/licenses/quill"
 desktop-file-validate "$app/usr/share/applications/quill.desktop"
 
 rpmbuild -bb --define "_topdir $work/rpm" --define "staging $app" \
@@ -30,7 +34,7 @@ Version: $version-1
 Architecture: amd64
 Maintainer: Matija Zezelj <matijazezelj@users.noreply.github.com>
 Homepage: https://github.com/matijazezelj/quill
-Depends: libc6 (>= 2.34), libgcc-s1, libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0 (>= 2.40), gstreamer1.0-plugins-good
+Depends: libc6 (>= 2.34), libgcc-s1, libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0 (>= 2.40), gstreamer1.0-plugins-good, libfido2-1, libdbus-1-3
 Description: Keyboard-driven WebKit browser
 CONTROL
 dpkg-deb --root-owner-group -Zzstd --build "$app" "$deb"

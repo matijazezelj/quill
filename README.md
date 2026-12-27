@@ -24,7 +24,9 @@ The cask and Mac ZIP both install the same Developer ID signed app, notarised by
     cargo run
     cargo run -- example.com     # optional start URL; https:// added when no scheme
 
-Requires macOS 15+ (the certificate popup, `g s`, uses Security APIs added in macOS 15), or Linux with WebKitGTK 2.40+ (`webkit2gtk-4.1`), GTK 3 and GLib 2.70+. See [Linux](#linux) for what differs there.
+Requires macOS 15+ (the certificate popup, `g s`, uses Security APIs added in macOS 15), or Linux with WebKitGTK 2.40+ (`webkit2gtk-4.1`), GTK 3, GLib 2.70+, libfido2 and libdbus. See [Linux](#linux) for what differs there.
+
+On macOS, run `scripts/build-libfido2.sh` once before `cargo build`, with cmake and pkg-config installed. It builds libfido2, for USB security keys, and the libcbor and LibreSSL it needs into `target/libfido2`, and `build.rs` links them into quill. `scripts/bundle.sh` does it by itself.
 
 Keep the core browser executable under 8 MB (8,000,000 bytes). CI and packaging check the release executable on macOS and the stripped executable on Linux using `scripts/check-size.sh`. The budget excludes bundled block lists, icons and the updater framework.
 
@@ -37,7 +39,7 @@ Local builds are signed ad hoc. The app has the bundle ID `dev.quill.browser` an
 
 WebKit keeps the bundled app's cookies and site data in `~/Library/WebKit/dev.quill.browser/`, while the bare binary (`cargo run`) uses `~/Library/WebKit/quill/`. On its first install the script copies the binary's store into the app's folder (only if that folder doesn't exist yet), so logins carry over once; after that the two are separate. History, session and the control socket are shared, so only one of them can run at a time.
 
-Ad hoc signing means no WebAuthn/passkeys: that needs Apple's restricted browser entitlement on a Developer ID–signed build.
+WebKit's own passkeys need Apple's restricted browser entitlement, which quill doesn't have. Passkeys on a phone and USB security keys work instead, as experiments: see [Linux](#linux), where they're described.
 
 ## Linux
 
@@ -50,7 +52,7 @@ Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezel
 | Arch | `sudo pacman -U ./quill-0.6.2-1-x86_64.pkg.tar.zst` |
 | AppImage | `chmod +x quill-0.6.2-x86_64.AppImage && ./quill-0.6.2-x86_64.AppImage` |
 
-All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+) and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
+All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+), libfido2, libdbus and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
 
 To build from source instead, install Rust, Bash, curl, Python 3 and the development libraries above, then run
 
@@ -67,6 +69,8 @@ Everything in this README applies, with these differences:
 - The WebKit code is `src/linux.rs`. WebKitGTK doesn't say which frame a navigation is for, so the table under [Security](#security) is applied in two steps: every navigation must pass the subframe column when it's requested, and the main frame's must also pass its own column when its load starts, is redirected and gets its response.
 - Sound and video need GStreamer's plugins: on Arch `gst-plugins-good` (`sudo pacman -S gst-plugins-good`), plus `gst-plugins-base`, `gst-plugins-bad` and `gst-libav` for more formats. Without them WebKitGTK ends the page's process when an audio element plays (it prints `GStreamer element autoaudiosink not found` first), which takes down ordinary sites such as news front pages, and WebKit's switches for turning media off don't prevent that. `gst-inspect-1.0 --exists autoaudiosink` tells whether the plugin is there. quill loads a page whose process ended again once, and shows a blank page instead if it ends again within a minute.
 - A page that navigates itself to a `blob:` WebKit can't show gets no download: WebKitGTK ends such a download without writing anything. `blob:` and `data:` links with a `download` attribute ("export CSV") are saved as on macOS.
+- Passkeys on a phone work as an experiment, off by default: set `enabled = true` under `[passkeys]` in `config.toml`, press `SPC R` and open the site in a new tab. Scan the code quill shows and approve on the phone. Both need Bluetooth, which only proves the phone is nearby, and the internet: the phone maker's server passes the encrypted messages on, and sees your IP address but not the site. A program of its own does this (`passkey-helper/`), installed as `lib/quill/quill-passkey`. If security keys are on too, quill asks which to use. It covers the same pages as security keys, below.
+- USB security keys such as YubiKeys work as an experiment, off by default. Set `enabled = true` under `[security_keys]` in `config.toml`, press `SPC R` and open the site in a new tab. The prompts (PIN, touch, which account) are in the command line and name the site's domain; Esc cancels. With several keys plugged in, touch the one to use. Set a PIN with another tool first, as quill can't. It covers sites opened over https themselves, not iframes, and has no passkey autofill or attestation (sites aren't told the key's model). No released WebKitGTK supports WebAuthn ([bug 205350](https://bugs.webkit.org/show_bug.cgi?id=205350)), and WebKit's own on macOS needs that entitlement, so quill provides it with libfido2 (`src/security_key.rs`): the system's on Linux, a built-in one on macOS. For everything else, `SPC B` hands the page to another browser.
 - `gs` lists the certificates the server sent, so the root is usually missing, and names each by its common name.
 
 ## Releases
@@ -77,9 +81,9 @@ The macOS release app checks GitHub Releases in the background. Choose **quill �
 
 After a successful release, `.github/workflows/homebrew.yml` verifies the latest stable Mac ZIP’s build attestation and updates the version and SHA-256 in the tap. The `HOMEBREW_TAP_DEPLOY_KEY` secret grants write access to the tap only. You can also run **Update Homebrew cask** manually in GitHub Actions.
 
-Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` on GitHub's macOS runner, and clippy, the tests and a release build on its Ubuntu runner for the Linux side.
+Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` on GitHub's macOS runner, and clippy, the tests, a release build and the integration tests (`tests/sessions.py`, `tests/security_keys.py`, `tests/phone_passkeys.py`) on its Ubuntu runner for the Linux side. The passkey helper is formatted, linted and tested on both.
 
-For a hotfix, Cargo version `X.Y.Z+N` maps to release `X.Y.Z.N`. Pushing the tag `v$(scripts/version.sh)` runs `.github/workflows/release.yml`: it builds the macOS ZIP and Linux packages in read-only jobs. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
+For a hotfix, Cargo version `X.Y.Z+N` maps to release `X.Y.Z.N`. Pushing the tag `v$(scripts/version.sh)` runs `.github/workflows/release.yml`: it runs every check in `ci.yml` on the tagged commit, and builds the macOS ZIP and Linux packages in read-only jobs. Nothing is signed or published until the checks pass. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
     gh attestation verify quill-0.6.2-macos-arm64.zip -R matijazezelj/quill
 
@@ -192,7 +196,7 @@ Links with `target=_blank` and `window.open()` open in a new tab. A page can onl
 
 - `SPC A` searches regular tabs across sessions. Matching considers the first 256 characters of the session name and title together and the first 256 of the URL separately.
 
-- `SPC B` lists the other apps on this machine that open https links and hands them the current page: for a site that needs something quill doesn't have, such as passkeys. quill starts the browser itself (`open -a` on macOS, its desktop entry on Linux), so the link doesn't go through your default browser.
+- `SPC B` lists the other apps on this machine that open https links and hands them the current page: for a site that needs something quill doesn't have, such as passkeys kept on this computer. quill starts the browser itself (`open -a` on macOS, its desktop entry on Linux), so the link doesn't go through your default browser.
 
 ## Bookmarks
 
@@ -388,3 +392,7 @@ npm run lint
 - `gr` lists URLs only: WebKit doesn't tell the app each hop's status code (301, 302…). Only server redirects of the main frame are recorded, not client-side ones (meta refresh, `location =` in a script). The chain is that of the load quill saw and is kept in memory only: a page restored from the back/forward cache has none, and a reload loads the final URL directly, so the earlier hops are gone.
 - `gd` shows WebKit's Navigation Timing for the page's load, not now. WebKit left the redirect fields empty even for a same-origin redirect, so redirect time only shows in "until request", dom ready and load. On https it can leave dns, connect and TLS unsplit even for a new connection (it did on Wikipedia); the popup then shows only "until request", which holds that setup time. Separate dns / connect / tls rows appear when WebKit reports them.
 - `gs` can't show the TLS version or cipher: WebKit doesn't give them to apps. A page whose certificate WebKit refuses (expired, self-signed, wrong host) never loads, so `gs` keeps showing the previous page's. Mixed content reads "still loading" until the page has loaded, and WebKit upgrades much http content to https, so a page may count as all-https in quill even if it links http resources.
+
+## Licence
+
+quill and its passkey helper are under the [MIT licence](LICENSE). The helper uses a changed copy of [pxp](passkey-helper/vendor/pxp), which is under the LGPL 2.1 or later. The packages also contain other people's libraries and block lists under their own licences, listed in `THIRD-PARTY.txt` in each package (`scripts/licenses.py` writes it). One of the block lists, Peter Lowe's, may not be used commercially.

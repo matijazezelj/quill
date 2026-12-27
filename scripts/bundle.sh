@@ -10,6 +10,7 @@ ID=dev.quill.browser
 APP=target/release/quill.app
 VERSION=$(scripts/version.sh)
 
+scripts/build-libfido2.sh
 if [[ ${1:-} == release ]]; then
   scripts/fetch-sparkle.sh
   # Cargo doesn't track changes to object files passed to the linker.
@@ -23,9 +24,13 @@ else
   cargo build --release --locked
   BIN=target/release/quill
 fi
+# The passkey helper is its own crate with its own lock file.
+cargo build --release --locked --manifest-path passkey-helper/Cargo.toml \
+  --bin quill-passkey --target aarch64-apple-darwin --target-dir target/passkey-helper
 rm -rf $APP
-mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
+mkdir -p $APP/Contents/MacOS $APP/Contents/Helpers $APP/Contents/Resources
 cp $BIN $APP/Contents/MacOS/quill
+cp target/passkey-helper/aarch64-apple-darwin/release/quill-passkey $APP/Contents/Helpers/
 
 ICONSET=$(mktemp -d)/quill.iconset
 mkdir -p $ICONSET
@@ -35,6 +40,7 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns $ICONSET -o $APP/Contents/Resources/quill.icns
 scripts/fetch-blocklists.sh $APP/Contents/Resources/blocklists
+python3 -I scripts/licenses.py $APP/Contents/Resources/licenses
 
 cat > $APP/Contents/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -50,6 +56,7 @@ cat > $APP/Contents/Info.plist <<PLIST
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>quill uses Bluetooth to check that your phone is nearby when you use a passkey on it.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleURLTypes</key>
   <array>
@@ -76,6 +83,7 @@ if [[ ${1:-} == release ]]; then
   plutil -insert SUAllowsAutomaticUpdates -bool NO $plist
 fi
 plutil -lint -s $APP/Contents/Info.plist
+codesign --force --sign - $APP/Contents/Helpers/quill-passkey
 codesign --force --sign - $APP
 scripts/check-size.sh $APP/Contents/MacOS/quill
 echo "built $APP"

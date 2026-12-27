@@ -28,6 +28,22 @@ impl Default for Search {
 pub struct Config {
     pub search: Search,
     pub video: Video,
+    pub passkeys: Passkeys,
+    pub security_keys: SecurityKeys,
+}
+
+/// Passkeys on a phone, for web pages.
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Passkeys {
+    pub enabled: bool,
+}
+
+/// USB security keys, for web pages.
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SecurityKeys {
+    pub enabled: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
@@ -49,6 +65,8 @@ impl Default for Video {
 struct RawConfig {
     search: RawSearch,
     video: Video,
+    passkeys: Passkeys,
+    security_keys: SecurityKeys,
 }
 
 #[derive(Deserialize, Default)]
@@ -129,6 +147,8 @@ fn parse_file(path: &Path, strict: bool) -> io::Result<Config> {
     Ok(Config {
         search,
         video: raw.video,
+        passkeys: raw.passkeys,
+        security_keys: raw.security_keys,
     })
 }
 
@@ -269,6 +289,12 @@ pub mod tests {
         assert!(reload(&path).is_err());
         fs::write(&path, "[video]\nauto_pip = false").unwrap();
         assert!(!reload(&path).unwrap().video.auto_pip);
+        assert!(!reload(&path).unwrap().security_keys.enabled);
+        fs::write(&path, "[security_keys]\nenabled = true").unwrap();
+        assert!(reload(&path).unwrap().security_keys.enabled);
+        assert!(!reload(&path).unwrap().passkeys.enabled);
+        fs::write(&path, "[passkeys]\nenabled = true").unwrap();
+        assert!(reload(&path).unwrap().passkeys.enabled);
         fs::write(&path, "[search]").unwrap();
         assert!(load(&path).video.auto_pip);
         fs::write(&path, "[broken").unwrap();
