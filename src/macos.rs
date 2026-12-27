@@ -40,17 +40,20 @@ use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKDownload, WKDownloadDelegate,
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKNavigationResponse, WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler,
-    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKScriptMessageHandlerWithReply, WKUserContentController, WKUserScript,
+    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 pub use crate::web::{
     Certificate, HeadersSlot, PageHeaders, PageTrust, RedirectsSlot, Target, Verdict,
 };
+use crate::webauthn::Replies;
 
 const WORLD_NAME: &str = "quill";
 /// inject.js posts to `window.webkit.messageHandlers.quill`.
 const HANDLER_NAME: &str = "quill";
+/// webauthn-bridge.js posts requests to `window.webkit.messageHandlers.quillKey`.
+const KEY_HANDLER_NAME: &str = "quillKey";
 
 struct HandlerIvars {
     on_message: Box<dyn Fn(String)>,
@@ -71,28 +74,69 @@ define_class!(
             _controller: &WKUserContentController,
             message: &WKScriptMessage,
         ) {
-            // SAFETY: WebKit calls this on the main thread with a live message;
-            // these are all plain getters on it.
-            let (main_frame, origin, body) = unsafe {
-                let frame = message.frameInfo();
-                let origin = frame.securityOrigin();
-                let origin = (origin.protocol(), origin.host(), origin.port());
-                (frame.isMainFrame(), origin, message.body())
-            };
-            if !main_frame {
-                return;
-            }
-            if let Ok(body) = body.downcast::<NSString>() {
-                let body = body.to_string();
-                let (scheme, host, port) = origin;
-                let origin = serialize_origin(&scheme.to_string(), &host.to_string(), port);
-                if origin_allows(&body, origin.as_deref()) {
-                    (this.ivars().on_message)(body);
-                }
+            if let Some(body) = main_frame_message(message) {
+                (this.ivars().on_message)(body);
             }
         }
     }
 );
+
+struct RequestIvars {
+    replies: Replies,
+    on_message: Box<dyn Fn(String)>,
+}
+
+define_class!(
+    /// Takes passkey requests, which are answered later through the message.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = RequestIvars]
+    struct RequestHandler;
+
+    unsafe impl NSObjectProtocol for RequestHandler {}
+
+    unsafe impl WKScriptMessageHandlerWithReply for RequestHandler {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:replyHandler:))]
+        fn did_receive(
+            &self,
+            _controller: &WKUserContentController,
+            message: &WKScriptMessage,
+            reply: &DynBlock<dyn Fn(*mut AnyObject, *mut NSString)>,
+        ) {
+            // WebKit refuses the message itself once its block goes unused.
+            let reply = reply.copy();
+            let Some(body) = main_frame_message(message) else {
+                return;
+            };
+            let answer = move |text: &str| {
+                let text = NSString::from_str(text);
+                reply.call((Retained::as_ptr(&text) as *mut AnyObject, ptr::null_mut()));
+            };
+            if self.ivars().replies.keep(&body, Box::new(answer)) {
+                (self.ivars().on_message)(body);
+            }
+        }
+    }
+);
+
+/// The text of a message from the main frame, if its origin allows it.
+fn main_frame_message(message: &WKScriptMessage) -> Option<String> {
+    // SAFETY: WebKit hands out live messages on the main thread; these are all
+    // plain getters on one.
+    let (main_frame, origin, body) = unsafe {
+        let frame = message.frameInfo();
+        let origin = frame.securityOrigin();
+        let origin = (origin.protocol(), origin.host(), origin.port());
+        (frame.isMainFrame(), origin, message.body())
+    };
+    if !main_frame {
+        return None;
+    }
+    let body = body.downcast::<NSString>().ok()?.to_string();
+    let (scheme, host, port) = origin;
+    let origin = serialize_origin(&scheme.to_string(), &host.to_string(), port);
+    origin_allows(&body, origin.as_deref()).then_some(body)
+}
 
 /// An origin as scripts see it in `self.origin`, from WKSecurityOrigin's parts.
 /// WebKit gives port 0 for the scheme's default. None without a host.
@@ -1031,12 +1075,30 @@ pub fn tab_configuration(
 }
 
 /// Adds the passkey scripts to a tab's main frame: `page` in the page's own
-/// world, `bridge` in quill's, where it can post to the message handler.
-pub fn add_webauthn(content: &ContentController, page: &str, bridge: &str) {
+/// world, `bridge` in quill's. `on_message` gets the requests the bridge posts,
+/// and `replies` what answers them.
+pub fn add_webauthn(
+    content: &ContentController,
+    page: &str,
+    bridge: &str,
+    replies: Replies,
+    on_message: impl Fn(String) + 'static,
+) {
     let mtm = MainThreadMarker::new().expect("passkey scripts off the main thread");
+    let handler = mtm.alloc::<RequestHandler>().set_ivars(RequestIvars {
+        replies,
+        on_message: Box::new(on_message),
+    });
+    // SAFETY: plain NSObject init of a freshly allocated object.
+    let handler: Retained<RequestHandler> = unsafe { msg_send![super(handler), init] };
     // SAFETY: on the main thread (checked above) with a live controller.
     unsafe {
         let quill = WKContentWorld::worldWithName(&NSString::from_str(WORLD_NAME), mtm);
+        content.addScriptMessageHandlerWithReply_contentWorld_name(
+            ProtocolObject::from_ref(&*handler),
+            &quill,
+            &NSString::from_str(KEY_HANDLER_NAME),
+        );
         for (source, world) in [(bridge, quill), (page, WKContentWorld::pageWorld(mtm))] {
             let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                 WKUserScript::alloc(mtm),

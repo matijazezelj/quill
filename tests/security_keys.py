@@ -45,6 +45,15 @@ const report = async (name, run) => {
   }
 };
 const later = (ms, run) => setTimeout(run, ms);
+// Asks without navigator.credentials, and takes the answer as it's delivered.
+const raw = (ceremony) => new Promise((done) => {
+  const id = crypto.randomUUID();
+  document.addEventListener("quill-key-reply", (e) => {
+    const reply = JSON.parse(e.detail);
+    if (reply.id === id) done(reply);
+  });
+  document.dispatchEvent(new CustomEvent("quill-key-request", { detail: JSON.stringify({ id, ceremony }) }));
+});
 </script><script>%s</script>"""
 
 PAGES = {
@@ -65,6 +74,27 @@ PAGES = {
         report("abort", () => get({}, c.signal)).then(() => later(3000, () => post("abort-typed", typed())))""",
     "leave": """get().catch(() => {}); later(3500, () => { location = "/arrived"; })""",
     "arrived": """later(3000, () => post("arrived", typed()))""",
+    # Tries to have a tab of its own take over while a PIN is being typed.
+    "takeover": """get({ userVerification: "required" }).catch(() => {});
+        later(3500, async () => {
+          const reply = await raw({ type: "get", challenge: "AQ", rp_id: null, allow: [], uv: "preferred" });
+          post("takeover", [reply.error, navigator.userActivation?.isActive ?? false, String(open("/taken"))]);
+        });
+        later(7000, () => post("takeover-typed", typed()))""",
+    "taken": """post("taken", 1)""",
+    "invalid": """raw({ type: "nonsense" }).then(async (reply) => post("invalid", [reply.error, String(open("/taken")),
+        await document.documentElement.requestFullscreen().then(() => "full screen", () => "refused")]))""",
+    # Dialogs would take the keyboard: WebKitGTK has them for scripts and logins.
+    "dialogs": """get({ userVerification: "required" }).then(() => post("dialogs", "answered"), (e) => post("dialogs", e.name));
+        later(3500, async () => {
+          const said = [prompt("?"), confirm("?")];
+          print();
+          fetch("/login").then((r) => post("login", r.status), () => post("login", "refused"));
+          post("said", said);
+        })""",
+    "waits": """get({ userVerification: "required" }).then(() => post("waits", "answered"), (e) => post("waits", e.name))""",
+    "make": """report("make", () => create("carol", 3, { authenticatorSelection: { userVerification: "required" } }))""",
+    "strict": """report("strict", () => get({ allowCredentials: fromHash(), userVerification: "required" }))""",
     "again": """report("cancelled", () => get()).then(() => report("again", () => get()))
         .then(() => addEventListener("keyup", () => report("after-key", () => get()), { once: true }))""",
     "frame": """document.body.append(Object.assign(document.createElement("iframe"), { src: "/inner" }))""",
@@ -80,6 +110,11 @@ class Page(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/login":
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="?"')
+            self.end_headers()
+            return
         script = PAGES.get(self.path.strip("/"))
         self.send_response(404 if script is None else 200)
         self.send_header("Content-Type", "text/html")
@@ -132,7 +167,7 @@ def build_fake_fido2(home):
 def check(binary, home, origin):
     runtime = home / "run"
     runtime.mkdir(mode=0o700)
-    log, plugged, touch_file = home / "fake.log", home / "keys", home / "touch"
+    log, plugged, touch_file, wrong = home / "fake.log", home / "keys", home / "touch", home / "wrong"
     log.touch()
     plugged.write_text("2")
     build_fake_fido2(home)
@@ -151,7 +186,8 @@ def check(binary, home, origin):
         GDK_BACKEND="wayland",
     )
     quill_env = dict(
-        env, LD_LIBRARY_PATH=str(home), FAKE_LOG=str(log), FAKE_KEYS=str(plugged), FAKE_TOUCH=str(touch_file)
+        env, LD_LIBRARY_PATH=str(home), FAKE_LOG=str(log), FAKE_KEYS=str(plugged), FAKE_TOUCH=str(touch_file),
+        FAKE_ANSWER=str(wrong),
     )
     libraries = sp.check_output(["ldd", binary], env=quill_env, text=True)
     assert str(home / "libfido2.so.1") in libraries, "quill would use the real libfido2"
@@ -178,10 +214,10 @@ def check(binary, home, origin):
             reply = json.loads(conn.makefile().readline())
             assert reply["ok"], reply
 
-    def visit(page, opens=0):
+    def visit(page, opens=0, **params):
         """Opens a page, and waits until its request has opened that many keys."""
         before = count("open")
-        control("open", url=f"{origin}/{page}")
+        control("open", url=f"{origin}/{page}", **params)
         if opens:
             wait_for(lambda: count("open") >= before + opens, f"{page} to open {opens} keys")
             time.sleep(0.7)
@@ -285,6 +321,54 @@ def check(binary, home, origin):
         keys("34")
         assert result("arrived") == ""
         keys("-k", "Escape")
+
+        # Nor does it reach a tab that's shown meanwhile, whoever opens it. An
+        # answer from quill doesn't let a page open one.
+        visit("takeover", opens=1)
+        keys("12")
+        assert result("takeover") == ["NotAllowedError", False, "null"]
+        keys("34")
+        assert result("takeover-typed") == ""
+        keys("-k", "Escape")
+        visit("invalid")
+        assert result("invalid") == ["TypeError", "null", "refused"]
+        time.sleep(1)
+        assert "taken" not in Page.results, "a page opened a tab on its own"
+        visit("waits", opens=1)
+        keys("12")
+        visit("arrived", new_tab=True)
+        assert result("waits") == "NotAllowedError"
+        keys("34")
+        assert result("arrived") == ""
+        keys("-k", "Escape")
+
+        # A page's dialogs don't get it either.
+        visit("dialogs", opens=1)
+        keys("12")
+        assert result("said") == [None, False]
+        result("login")
+        waiting = count("wait")
+        keys("34", "-k", "Return")
+        wait_for(lambda: count("wait") > waiting, "the whole PIN to reach the key")
+        keys("-k", "Escape")
+        assert result("dialogs") == "NotAllowedError"
+
+        # An answer that doesn't fit the request isn't passed on.
+        for how in ("site", "untouched", "unverified", "credential"):
+            wrong.write_text(how)
+            visit("strict#" + alice, opens=1)
+            pin_and_touch()
+            assert result("strict") == {"error": "NotAllowedError"}, how
+            keys("-k", "Escape")
+            if how != "credential":
+                visit("make", opens=1)
+                pin_and_touch()
+                assert result("make") == {"error": "NotAllowedError"}, how
+                keys("-k", "Escape")
+        wrong.unlink()
+        visit("strict#" + alice, opens=1)
+        pin_and_touch()
+        verify(result("strict")["ok"], alice_key)
 
         # After Esc the page can't ask again until the user does something.
         visit("again", opens=1)

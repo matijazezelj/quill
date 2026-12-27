@@ -1,5 +1,5 @@
-// Changed for quill on 2026-12-27: Bluetooth L2CAP is built on Linux only.
-// See ../../pxp-macos.patch.
+// Changed for quill on 2026-12-27: Bluetooth L2CAP is left out.
+// See ../../pxp-quill.patch.
 
 //! Client platform side of the FIDO Proximity Exchange Protocol (PXP),
 //! formerly the CTAP hybrid transport (caBLE).
@@ -31,8 +31,6 @@ mod crypto;
 mod data_channel;
 mod digit_encode;
 mod get_info;
-#[cfg(target_os = "linux")]
-mod l2cap;
 mod protocol;
 
 pub mod advertisement;

@@ -293,6 +293,8 @@ struct KeyRequest {
     creates: bool,
     /// The user did something in its page meanwhile.
     user_acted: bool,
+    /// The prompt is waiting for a PIN.
+    asks_pin: bool,
     running: Running,
 }
 
@@ -938,6 +940,7 @@ struct Tab {
     /// The server redirects its main frame last went through, kept by the navigation guard.
     redirects: platform::RedirectsSlot,
     content: platform::ContentController,
+    key_replies: webauthn::Replies,
     title: String,
     /// The site's icon as a data: URL, or empty.
     icon: String,
@@ -996,6 +999,9 @@ struct Browser {
     cmdline: WebView,
     /// What the command line is open for, if it is.
     cmdline_target: Option<CmdTarget>,
+    /// The command line shows a passkey or security key request.
+    #[cfg(target_os = "linux")]
+    key_prompt: Rc<Cell<bool>>,
     /// Completion rows the command line is showing.
     cmdline_rows: usize,
     history: history::History,
@@ -1112,6 +1118,8 @@ impl Browser {
             strip,
             cmdline,
             cmdline_target: None,
+            #[cfg(target_os = "linux")]
+            key_prompt: Rc::default(),
             cmdline_rows: 0,
             history,
             sessions,
@@ -1154,7 +1162,7 @@ impl Browser {
             let _ = p1.send_event(UserEvent::Page { tab: id, msg });
         };
         #[cfg(target_os = "macos")]
-        let (builder, content, host) = {
+        let (builder, content, key_replies, host) = {
             let store = private.then(|| {
                 &*self
                     .private_store
@@ -1162,7 +1170,7 @@ impl Browser {
             });
             let (config, content) =
                 platform::tab_configuration(DATA_STORE_ID, store, INJECT_JS, on_page_msg);
-            self.add_webauthn(&content);
+            let key_replies = self.add_webauthn(id, &content);
             let builder = WebViewBuilder::new()
                 .with_webview_configuration(config)
                 .with_url(START_URL)
@@ -1172,7 +1180,7 @@ impl Browser {
                 // navigation guard then hands them to `self.downloads`, so wry's own
                 // download delegate never sees one, and would refuse it if it did.
                 .with_download_started_handler(|_, _| false);
-            (builder, content, &self.window)
+            (builder, content, key_replies, &self.window)
         };
         // wry's navigation and download handlers stay out on Linux, where they
         // would answer before the navigation guard, which does both jobs there.
@@ -1218,9 +1226,11 @@ impl Browser {
         #[cfg(target_os = "macos")]
         platform::allow_pinch_zoom(&webview.webview());
         #[cfg(target_os = "linux")]
+        platform::hold_dialogs(&webview.webview(), self.key_prompt.clone());
+        #[cfg(target_os = "linux")]
         let content = platform::tab_content(&webview.webview(), INJECT_JS, on_page_msg);
         #[cfg(target_os = "linux")]
-        self.add_webauthn(&content);
+        let key_replies = self.add_webauthn(id, &content);
         let headers = platform::HeadersSlot::default();
         let redirects = platform::RedirectsSlot::default();
         let nav_guard = platform::guard_navigation(
@@ -1252,6 +1262,7 @@ impl Browser {
             headers,
             redirects,
             content,
+            key_replies,
             title: String::new(),
             icon: String::new(),
             url: url.to_string(),
@@ -1397,8 +1408,7 @@ impl Browser {
             self.cancel_find();
         }
         if (self.key.as_ref()).is_some_and(|k| k.tab != self.current.tabs[index].id) {
-            self.cancel_key();
-            self.hide_key();
+            self.leave_key();
         }
         self.switch_pip(index);
         for (i, tab) in self.current.tabs.iter().enumerate() {
@@ -1986,6 +1996,8 @@ impl Browser {
         if !target.is_key() {
             self.cancel_key();
         }
+        #[cfg(target_os = "linux")]
+        self.key_prompt.set(target.is_key());
         self.cmdline_target = Some(target);
         self.cmdline_rows = 0;
         self.raise(&self.cmdline);
@@ -2088,17 +2100,31 @@ impl Browser {
     fn close_cmdline(&mut self) {
         self.picks.clear();
         self.cmdline_target = None;
+        #[cfg(target_os = "linux")]
+        self.key_prompt.set(false);
         self.cmdline_rows = 0;
         let _ = self.cmdline.set_visible(false);
         let _ = self.current.tabs[self.current.active].webview.focus();
     }
 
     /// Lets a new tab's pages use passkeys and security keys, if they're on.
-    fn add_webauthn(&self, content: &platform::ContentController) {
+    fn add_webauthn(&self, tab: u64, content: &platform::ContentController) -> webauthn::Replies {
+        let replies = webauthn::Replies::default();
         if self.phones() || self.security_keys() {
             let page = webauthn_js(self.phones());
-            platform::add_webauthn(content, &page, WEBAUTHN_BRIDGE_JS);
+            let proxy = self.proxy.clone();
+            let on_message = move |msg| {
+                let _ = proxy.send_event(UserEvent::Page { tab, msg });
+            };
+            platform::add_webauthn(
+                content,
+                &page,
+                WEBAUTHN_BRIDGE_JS,
+                replies.clone(),
+                on_message,
+            );
         }
+        replies
     }
 
     /// Whether pages can use USB security keys.
@@ -2208,6 +2234,7 @@ impl Browser {
             site,
             creates: request.creates(),
             user_acted: false,
+            asks_pin: false,
             running,
         });
     }
@@ -2263,7 +2290,7 @@ impl Browser {
         }
     }
 
-    /// Answers a page's request, if the tab still shows a page of `origin`.
+    /// Answers a page's request, if that page is still there.
     fn reply_key(
         &mut self,
         tab: u64,
@@ -2271,9 +2298,8 @@ impl Browser {
         id: &str,
         result: Result<serde_json::Value, &str>,
     ) {
-        let js = webauthn::reply_script(origin, id, result);
         if let Some(tab) = self.live_tab(tab) {
-            platform::run_in_quill_world(&tab.webview.webview(), &js);
+            tab.key_replies.answer(origin, id, result);
         }
     }
 
@@ -2285,6 +2311,9 @@ impl Browser {
 
     /// The same, with a QR code above it.
     fn show_key_code(&mut self, text: &str, mode: &str, code: Option<webauthn::QrCode>) {
+        if let Some(key) = &mut self.key {
+            key.asks_pin = mode == "pin";
+        }
         let (site, token) = self
             .key
             .as_ref()
@@ -2338,6 +2367,19 @@ impl Browser {
         // Then it's likely what the user did: following a link, or trying again.
         if let Some(tab) = acted {
             self.key_needs_user(tab, false);
+        }
+    }
+
+    /// Ends the request because another tab is shown now. A prompt for a PIN
+    /// stays, for the same reason: the other tab may be the page's doing.
+    fn leave_key(&mut self) {
+        let typing = self.key.as_ref().is_some_and(|k| k.asks_pin);
+        if typing {
+            self.show_key("cancelled, as the tab changed · Esc closes", "done");
+        }
+        self.cancel_key();
+        if !typing {
+            self.hide_key();
         }
     }
 
@@ -3171,9 +3213,11 @@ impl Browser {
                     && url.len() <= MAX_URL_LEN
                     && allow_navigation(&url)
                 {
-                    let asking = self.key.as_ref().filter(|k| k.tab == tab);
-                    let needs = self.current.tabs[self.current.active].key_needs_user
-                        || asking.is_some_and(|k| !k.user_acted);
+                    // While a request waits, only the user opens tabs from its page.
+                    if (self.key.as_ref()).is_some_and(|k| k.tab == tab && !k.user_acted) {
+                        return true;
+                    }
+                    let needs = self.current.tabs[self.current.active].key_needs_user;
                     self.open_tab(&url, self.in_private());
                     // A page can't get around it by asking from a new tab.
                     self.current.tabs[self.current.active].key_needs_user = needs;

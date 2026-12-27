@@ -31,22 +31,27 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use tao::platform::unix::WindowExtUnix;
 use webkit2gtk::ffi as wk;
-use webkit2gtk::glib::translate::{FromGlibPtrContainer, FromGlibPtrFull, ToGlibPtr};
+use webkit2gtk::glib::translate::{
+    FromGlibPtrContainer, FromGlibPtrFull, ToGlibPtr, from_glib_none,
+};
 use webkit2gtk::{
-    Download, DownloadExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
-    PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt,
-    URIRequestExt, URIResponse, URIResponseExt, UserContentInjectedFrames, UserContentManager,
-    UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebView,
-    WebViewExt,
+    AuthenticationRequestExt, Download, DownloadExt, LoadEvent, NavigationPolicyDecision,
+    NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
+    ResponsePolicyDecisionExt, URIRequestExt, URIResponse, URIResponseExt,
+    UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
+    UserScriptInjectionTime, WebContext, WebContextExt, WebView, WebViewExt,
 };
 
 pub use crate::web::{
     Certificate, HeadersSlot, PageHeaders, PageTrust, RedirectsSlot, Target, Verdict,
 };
+use crate::webauthn::Replies;
 
 const WORLD_NAME: &str = "quill";
 /// inject.js posts to `window.webkit.messageHandlers.quill`.
 const HANDLER_NAME: &str = "quill";
+/// webauthn-bridge.js posts requests to `window.webkit.messageHandlers.quillKey`.
+const KEY_HANDLER_NAME: &str = "quillKey";
 
 /// Whether `url` parses as a URL at all, so quill never hands WebKit one that doesn't.
 pub fn parses_as_url(url: &str) -> bool {
@@ -779,10 +784,133 @@ pub fn tab_content(
     manager
 }
 
+/// Keeps a page's dialogs away while `prompting`: they take the keyboard, and with
+/// it the rest of a PIN. The page is told they were dismissed.
+pub fn hold_dialogs(web_view: &WebView, prompting: Rc<Cell<bool>>) {
+    let held = prompting.clone();
+    web_view.connect_script_dialog(move |_, _| held.get());
+    let held = prompting.clone();
+    web_view.connect_print(move |_, _| held.get());
+    web_view.connect_authenticate(move |_, request| {
+        if prompting.get() {
+            request.cancel();
+        }
+        prompting.get()
+    });
+}
+
+/// Calls `on_message` with each request posted to `KEY_HANDLER_NAME`, and with
+/// what answers it. The Rust bindings leave the signal out.
+fn on_request(
+    manager: &ContentController,
+    on_message: impl Fn(String, crate::webauthn::Reply) + 'static,
+) {
+    use javascriptcore::{Context, Value, ValueExt as _};
+    // The bindings keep the C type to themselves.
+    type JSCValue = <Value as glib::object::ObjectType>::GlibType;
+
+    /// A message's way back: one reference to WebKit's reply, answered once.
+    struct Back {
+        reply: *mut wk::WebKitScriptMessageReply,
+        answered: bool,
+    }
+    impl Back {
+        fn send(mut self, value: &Value) {
+            self.answered = true;
+            // SAFETY: a live reply, answered only here, as this takes `self`.
+            unsafe {
+                wk::webkit_script_message_reply_return_value(self.reply, value.to_glib_none().0)
+            };
+        }
+    }
+    impl Drop for Back {
+        fn drop(&mut self) {
+            // SAFETY: `reply` is a reference of this one's own.
+            unsafe {
+                if !self.answered {
+                    let why = c"no answer".as_ptr();
+                    wk::webkit_script_message_reply_return_error_message(self.reply, why);
+                }
+                wk::webkit_script_message_reply_unref(self.reply);
+            }
+        }
+    }
+
+    type Handler = Box<dyn Fn(String, crate::webauthn::Reply)>;
+    unsafe extern "C" fn received(
+        _: *mut wk::WebKitUserContentManager,
+        message: *mut JSCValue,
+        reply: *mut wk::WebKitScriptMessageReply,
+        data: glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean {
+        // SAFETY: WebKit passes a live message and reply, and `data` is the
+        // handler boxed below, which lives as long as the signal is connected.
+        let (message, back, on_message) = unsafe {
+            let back = Back {
+                reply: wk::webkit_script_message_reply_ref(reply),
+                answered: false,
+            };
+            let message: Value = from_glib_none(message);
+            (message, back, &*data.cast::<Handler>())
+        };
+        let context: Option<Context> = message.context();
+        let answer = move |text: &str| {
+            if let Some(context) = context {
+                back.send(&Value::new_string(&context, Some(text)));
+            }
+        };
+        on_message(message.to_string(), Box::new(answer));
+        glib::ffi::GTRUE
+    }
+    unsafe extern "C" fn dropped(data: glib::ffi::gpointer, _: *mut glib::gobject_ffi::GClosure) {
+        // SAFETY: boxed below, and GLib calls this once, when the signal goes.
+        drop(unsafe { Box::from_raw(data.cast::<Handler>()) });
+    }
+
+    let signal = CString::new(format!(
+        "script-message-with-reply-received::{KEY_HANDLER_NAME}"
+    ))
+    .expect("the name has no NUL");
+    let handler: Box<Handler> = Box::new(Box::new(on_message));
+    type Received = unsafe extern "C" fn(
+        *mut wk::WebKitUserContentManager,
+        *mut JSCValue,
+        *mut wk::WebKitScriptMessageReply,
+        glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean;
+    // SAFETY: the signal exists since WebKitGTK 2.40 with `received`'s types.
+    unsafe {
+        let manager: *mut wk::WebKitUserContentManager = manager.to_glib_none().0;
+        glib::gobject_ffi::g_signal_connect_data(
+            manager.cast(),
+            signal.as_ptr(),
+            Some(std::mem::transmute::<Received, unsafe extern "C" fn()>(
+                received,
+            )),
+            Box::into_raw(handler).cast(),
+            Some(dropped),
+            0,
+        );
+    }
+}
+
 /// Lets the pages of a tab use passkeys and security keys: `page` runs in the page itself,
 /// `bridge` in quill's world, after inject.js's handler is set up there.
-/// Main frames only, so a page in an iframe can't ask.
-pub fn add_webauthn(manager: &ContentController, page: &str, bridge: &str) {
+/// Main frames only, so a page in an iframe can't ask. `on_message` gets the
+/// requests the bridge posts, and `replies` what answers them.
+pub fn add_webauthn(
+    manager: &ContentController,
+    page: &str,
+    bridge: &str,
+    replies: Replies,
+    on_message: impl Fn(String) + 'static,
+) {
+    on_request(manager, move |message, reply| {
+        if replies.keep(&message, reply) {
+            on_message(message);
+        }
+    });
+    manager.register_script_message_handler_with_reply(KEY_HANDLER_NAME, Some(WORLD_NAME));
     let (frames, at) = (
         UserContentInjectedFrames::TopFrame,
         UserScriptInjectionTime::Start,

@@ -1778,6 +1778,7 @@ dependencies = [
  "directories",
  "gio",
  "gtk",
+ "javascriptcore-rs",
  "muda",
  "objc2",
  "objc2-core-foundation",

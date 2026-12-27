@@ -1,5 +1,5 @@
-// Changed for quill on 2026-12-27: Bluetooth L2CAP is built on Linux only.
-// See ../../pxp-macos.patch.
+// Changed for quill on 2026-12-27: Bluetooth L2CAP is left out.
+// See ../../pxp-quill.patch.
 use ::btleplug::api::{AddressType, BDAddr, PeripheralProperties};
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -10,8 +10,6 @@ use super::connection::{ConnectionState, PxpUpdate, UpdateSink};
 use super::crypto::{derive, KeyPurpose};
 use super::data_channel::{PxpDataChannel, WebSocketDataChannel};
 use super::known_devices::{ClientNonce, PxpKnownDevice, PxpKnownDeviceInfoStore};
-#[cfg(target_os = "linux")]
-use super::l2cap::L2capDataChannel;
 use super::protocol::{self, PxpTunnelConnectionType, TunnelNoiseState};
 use super::qr_code_device::PxpQrCodeDevice;
 use super::tunnel;
@@ -303,28 +301,10 @@ pub(crate) async fn connection_stage(
     })
 }
 
-/// Connects the data transfer channel: a direct BLE L2CAP channel if the CMHD
-/// offered one, otherwise the WebSocket tunnel. A failed L2CAP attempt falls
-/// back to the tunnel, whose routing details are always present in the advert.
+/// Connects the data transfer channel, which is always the WebSocket tunnel.
 async fn connect_data_channel(
     input: &ConnectionInput,
 ) -> Result<Box<dyn PxpDataChannel>, PxpError> {
-    #[cfg(target_os = "linux")]
-    if let Some(ble) = input.ble {
-        match L2capDataChannel::connect(ble.address, ble.address_type, ble.psm).await {
-            Ok(channel) => {
-                info!(psm = ble.psm, "Connected over BLE L2CAP");
-                return Ok(Box::new(channel));
-            }
-            Err(e) => {
-                warn!(
-                    ?e,
-                    "BLE L2CAP connection failed, falling back to WebSocket tunnel"
-                );
-            }
-        }
-    }
-
     let ws_stream = match tunnel::connect(&input.tunnel_domain, &input.connection_type).await {
         Ok(ws_stream) => ws_stream,
         Err(error) => {
