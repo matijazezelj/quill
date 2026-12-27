@@ -515,6 +515,9 @@ impl Drop for UrlWatch {
     }
 }
 
+/// Not there yet: WKWebView has no icons to offer.
+pub fn watch_icon(_: &WKWebView, _: &std::path::Path, _: impl Fn(String) + 'static) {}
+
 /// Calls `on_change` with the web view's URL whenever it changes. Unlike the
 /// navigation delegate this also sees same-document changes: pushState,
 /// replaceState and fragments, which single-page apps use to navigate.

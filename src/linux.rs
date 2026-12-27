@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use tao::platform::unix::WindowExtUnix;
@@ -245,6 +247,47 @@ pub fn watch_url(web_view: &WebView, on_change: impl Fn(String) + 'static) -> Ur
         }
     });
     UrlWatch
+}
+
+/// Pixels each way: twice what the tab strip shows, for dense screens.
+const ICON_SIZE: i32 = 32;
+
+/// Calls `on_change` with the icon of the web view's page as a data: URL, or an
+/// empty string when it has none. WebKit finds and loads the icons, and keeps
+/// them in `folder`, but a private tab's in memory only.
+pub fn watch_icon(web_view: &WebView, folder: &Path, on_change: impl Fn(String) + 'static) {
+    if let Some(context) = web_view.context()
+        && context.favicon_database_directory().is_none()
+    {
+        // WebKit has no icons at all until this is set.
+        context.set_favicon_database_directory(folder.to_str());
+    }
+    web_view.connect_favicon_notify(move |view| {
+        let icon = view.favicon().and_then(|icon| icon_url(&icon));
+        on_change(icon.unwrap_or_default());
+    });
+}
+
+fn icon_url(icon: &cairo::Surface) -> Option<String> {
+    let icon = cairo::ImageSurface::try_from(icon.clone()).ok()?;
+    let (width, height) = (f64::from(icon.width()), f64::from(icon.height()));
+    if width < 1.0 || height < 1.0 {
+        return None;
+    }
+    let size = f64::from(ICON_SIZE);
+    let scale = (size / width).min(size / height);
+    let small = cairo::ImageSurface::create(cairo::Format::ARgb32, ICON_SIZE, ICON_SIZE).ok()?;
+    let draw = cairo::Context::new(&small).ok()?;
+    draw.translate((size - width * scale) / 2.0, (size - height * scale) / 2.0);
+    draw.scale(scale, scale);
+    draw.set_source_surface(&icon, 0.0, 0.0).ok()?;
+    draw.paint().ok()?;
+    let mut png = Vec::new();
+    small.write_to_png(&mut png).ok()?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        BASE64_STANDARD.encode(png)
+    ))
 }
 
 /// The guard's handlers belong to the web view and go away with it.

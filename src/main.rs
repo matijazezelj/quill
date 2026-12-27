@@ -27,7 +27,7 @@ use macos as platform;
 
 use session::{NamedSession, Sessions, Uuid};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -126,6 +126,11 @@ enum UserEvent {
     Url {
         tab: u64,
         url: String,
+    },
+    /// The page's icon as a data: URL, or empty when it has none.
+    Icon {
+        tab: u64,
+        icon: String,
     },
     /// The web view's URL changed, same-document navigations included.
     UrlChanged {
@@ -934,6 +939,8 @@ struct Tab {
     redirects: platform::RedirectsSlot,
     content: platform::ContentController,
     title: String,
+    /// The site's icon as a data: URL, or empty.
+    icon: String,
     url: String,
     /// Loaded once the initial about:blank has committed, so the tab already has
     /// a document with inject.js while a slow or failing first load is pending.
@@ -982,6 +989,8 @@ struct Browser {
     strip: WebView,
     /// The strip hides with a single tab unless it has status to show.
     strip_shown: Cell<bool>,
+    /// Tabs whose current icon the strip already has.
+    strip_icons: HashSet<u64>,
     /// Bumped whenever `download_status` changes.
     download_generation: u64,
     cmdline: WebView,
@@ -1093,6 +1102,7 @@ impl Browser {
             web_context: platform::web_context(&data_dir()),
             proxy,
             strip_shown: Cell::new(true),
+            strip_icons: HashSet::new(),
             download_generation: 0,
             current: LiveSession::default(),
             detached: HashMap::new(),
@@ -1132,7 +1142,8 @@ impl Browser {
     fn build_tab(&mut self, url: &str, private: bool) -> Tab {
         let id = self.next_id;
         self.next_id += 1;
-        let (p1, p2, p3, p4, p5) = (
+        let (p1, p2, p3, p4, p5, p6) = (
+            self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
             self.proxy.clone(),
@@ -1224,6 +1235,13 @@ impl Browser {
         let url_watch = platform::watch_url(&webview.webview(), move |url| {
             let _ = p5.send_event(UserEvent::UrlChanged { tab: id, url });
         });
+        platform::watch_icon(
+            &webview.webview(),
+            &data_dir().join("webkit/icons"),
+            move |icon| {
+                let _ = p6.send_event(UserEvent::Icon { tab: id, icon });
+            },
+        );
         #[cfg(target_os = "linux")]
         let _ = webview.load_url(START_URL);
         Tab {
@@ -1235,6 +1253,7 @@ impl Browser {
             redirects,
             content,
             title: String::new(),
+            icon: String::new(),
             url: url.to_string(),
             pending_url: (url != START_URL).then(|| url.to_string()),
             blank_ready: false,
@@ -2445,8 +2464,17 @@ impl Browser {
         let list: Vec<serde_json::Value> = self.current.tabs
             .iter()
             .enumerate()
-            .map(|(i, t)| serde_json::json!({ "id": t.id, "title": label(t), "active": i == self.current.active, "private": t.private }))
+            .map(|(i, t)| {
+                let icon = match self.strip_icons.contains(&t.id) {
+                    _ if t.icon.is_empty() => serde_json::Value::Null,
+                    true => true.into(),
+                    false => t.icon.as_str().into(),
+                };
+                serde_json::json!({ "id": t.id, "title": label(t), "icon": icon, "active": i == self.current.active, "private": t.private })
+            })
             .collect();
+        let with_icon = self.current.tabs.iter().filter(|t| !t.icon.is_empty());
+        self.strip_icons = with_icon.map(|t| t.id).collect();
         let timings = match &active.load_stats {
             _ if !self.timings_pinned => "",
             Some(stats) => stats,
@@ -2984,7 +3012,10 @@ impl Browser {
                 Err(e) => eprintln!("{APP_NAME}: ignored command line message: {e}"),
             },
             UserEvent::Strip(msg) => match serde_json::from_str::<StripMsg>(&msg) {
-                Ok(StripMsg::Ready) => self.refresh_chrome(),
+                Ok(StripMsg::Ready) => {
+                    self.strip_icons.clear();
+                    self.refresh_chrome();
+                }
                 Ok(StripMsg::Focus { index }) if index < self.current.tabs.len() => {
                     self.activate(index)
                 }
@@ -3009,6 +3040,15 @@ impl Browser {
                     self.tab_changed(tab);
                 }
             }
+            UserEvent::Icon { tab, icon } => {
+                if let Some(t) = self.live_tab(tab).filter(|t| t.icon != icon) {
+                    t.icon = icon;
+                    self.strip_icons.remove(&tab);
+                    if self.index_of(tab).is_some() {
+                        self.refresh_chrome();
+                    }
+                }
+            }
             UserEvent::Key { token, step } => self.key_step(token, step),
             UserEvent::Committed { tab, url } => {
                 if self.key.as_ref().is_some_and(|k| k.tab == tab) {
@@ -3017,8 +3057,15 @@ impl Browser {
                 if self.pip == Some(tab) {
                     self.hide_pip(false);
                 }
-                let saved = blocking::site_of(&url).map_or(1.0, |s| self.zoom.level(&s));
+                let site = blocking::site_of(&url);
+                let saved = site.as_ref().map_or(1.0, |s| self.zoom.level(s));
+                let mut old_icon = false;
                 if let Some(t) = self.live_tab(tab) {
+                    // Another page of the site most likely has the same one.
+                    if !t.icon.is_empty() && site != blocking::site_of(&t.committed_url) {
+                        t.icon.clear();
+                        old_icon = true;
+                    }
                     let _ = t.webview.zoom(t.zoom.unwrap_or(saved));
                     t.playing_video = false;
                     // The new page reports its mode only once it leaves normal.
@@ -3032,8 +3079,9 @@ impl Browser {
                             Err(e) => eprintln!("{APP_NAME}: history: {e}"),
                         }
                     }
-                    if (self.timings_pinned || mode_reset)
-                        && self.index_of(tab) == Some(self.current.active)
+                    if old_icon && self.index_of(tab).is_some()
+                        || (self.timings_pinned || mode_reset)
+                            && self.index_of(tab) == Some(self.current.active)
                     {
                         self.refresh_chrome();
                     }
