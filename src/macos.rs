@@ -106,8 +106,8 @@ fn serialize_origin(scheme: &str, host: &str, port: isize) -> Option<String> {
     })
 }
 
-/// Whether to pass on a message from the page. A passkey request must name the
-/// origin WebKit reports for the frame; other commands don't carry one. What
+/// Whether to pass on a message from the page. A passkey request or an icon must
+/// name the origin WebKit reports for the frame; other commands don't carry one. What
 /// can't be read here is dropped, so it can't mean something else later.
 fn origin_allows(message: &str, origin: Option<&str>) -> bool {
     #[derive(serde::Deserialize)]
@@ -116,7 +116,9 @@ fn origin_allows(message: &str, origin: Option<&str>) -> bool {
         origin: Option<String>,
     }
     match serde_json::from_str::<Head>(message) {
-        Ok(head) if head.cmd == "webauthn" => origin.is_some() && head.origin.as_deref() == origin,
+        Ok(head) if ["webauthn", "icon"].contains(&head.cmd.as_str()) => {
+            origin.is_some() && head.origin.as_deref() == origin
+        }
         Ok(_) => true,
         Err(_) => false,
     }
@@ -513,6 +515,78 @@ impl Drop for UrlWatch {
                 .removeObserver_forKeyPath(&self.observer, &NSString::from_str(URL_KEY_PATH))
         };
     }
+}
+
+/// assets/icon.js posts to `window.webkit.messageHandlers.quillIcon`.
+const ICON_HANDLER_NAME: &str = "quillIcon";
+/// More than a PNG of 32x32 pixels takes in base64.
+const MAX_ICON: usize = 8 * 1024;
+
+/// Calls `on_change` with the icon of the web view's page as a data: URL, or an
+/// empty string when it has none. WKWebView doesn't offer icons, so a script in
+/// quill's world finds and loads them. Nothing is kept but WebKit's own cache,
+/// which a private tab has in memory only.
+pub fn watch_icon(
+    web_view: &WKWebView,
+    _folder: &std::path::Path,
+    on_change: impl Fn(String) + 'static,
+) {
+    let mtm = MainThreadMarker::new().expect("icons watched off the main thread");
+    let page = objc2::rc::Weak::from(web_view);
+    let on_message = move |message: String| {
+        #[derive(serde::Deserialize)]
+        struct Icon {
+            origin: String,
+            icon: String,
+        }
+        // A page that's gone may still have something to say.
+        let shown = page.load().and_then(|view| web_view_url(&view));
+        let shown = shown.and_then(|url| url::Url::parse(&url).ok());
+        if let Ok(message) = serde_json::from_str::<Icon>(&message)
+            && shown.is_some_and(|url| url.origin().ascii_serialization() == message.origin)
+            && is_icon(&message.icon)
+        {
+            on_change(message.icon);
+        }
+    };
+    let handler = mtm.alloc::<MessageHandler>().set_ivars(HandlerIvars {
+        on_message: Box::new(on_message),
+    });
+    // SAFETY: plain NSObject init of a freshly allocated object.
+    let handler: Retained<MessageHandler> = unsafe { msg_send![super(handler), init] };
+    // SAFETY: on the main thread (checked above) with live objects; the
+    // controller, which the web view shares with its configuration, retains the
+    // handler, and the handler only has a weak reference back.
+    unsafe {
+        let world = WKContentWorld::worldWithName(&NSString::from_str(WORLD_NAME), mtm);
+        let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(include_str!("../assets/icon.js")),
+            WKUserScriptInjectionTime::AtDocumentEnd,
+            true,
+            &world,
+        );
+        let content = web_view.configuration().userContentController();
+        content.addScriptMessageHandler_contentWorld_name(
+            ProtocolObject::from_ref(&*handler),
+            &world,
+            &NSString::from_str(ICON_HANDLER_NAME),
+        );
+        content.addUserScript(&script);
+    }
+}
+
+/// Whether this is what assets/icon.js sends: nothing, or a small PNG.
+fn is_icon(icon: &str) -> bool {
+    let Some(data) = icon.strip_prefix("data:image/png;base64,") else {
+        return icon.is_empty();
+    };
+    // How every PNG starts.
+    data.len() <= MAX_ICON
+        && data.starts_with("iVBORw0KGgo")
+        && data
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
 }
 
 /// Calls `on_change` with the web view's URL whenever it changes. Unlike the
@@ -1018,6 +1092,22 @@ mod tests {
         assert_eq!(origin("http", "localhost", 0), some("http://localhost"));
         assert_eq!(origin("file", "", 0), None);
         assert_eq!(origin("", "", 0), None);
+    }
+
+    #[test]
+    fn icons_are_small_pngs() {
+        assert!(is_icon(""));
+        assert!(is_icon("data:image/png;base64,iVBORw0KGgoAAAA+/w=="));
+        for bad in [
+            "https://example.com/icon.png",
+            "data:image/svg+xml;base64,iVBORw0KGgo",
+            "data:image/png;base64,PHN2Zz4=",
+            "data:image/png;base64,iVBORw0KGgo\" onerror=\"x",
+        ] {
+            assert!(!is_icon(bad), "{bad}");
+        }
+        let long = format!("data:image/png;base64,iVBORw0KGgo{}", "A".repeat(MAX_ICON));
+        assert!(!is_icon(&long));
     }
 
     #[test]

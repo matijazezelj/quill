@@ -22,6 +22,8 @@
   .tab.active { background: #3a3a3a; color: #ffffff; }
   .tab.private { color: #b9a3e6; }
   .tab.private.active { background: #45386b; color: #ffffff; }
+  .icon { flex: none; width: 14px; height: 14px; margin: 5px 0 5px 8px; object-fit: contain; }
+  .icon + .title { padding-left: 6px; }
   .title {
     flex: 1; padding-left: 8px; line-height: 24px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -43,18 +45,32 @@
   const badge = document.getElementById("session");
   const status = document.getElementById("status");
   const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
+  // By tab. A tab's icon comes along only when it's new: `true` means the one from before.
+  let icons = new Map();
   window.render = (list, statusText, session) => {
     badge.hidden = !session;
     badge.textContent = session?.name || "";
     badge.style.setProperty("--color", session?.color || "");
     status.textContent = statusText;
+    icons = new Map(list.map((t) => [t.id, t.icon === true ? icons.get(t.id) : t.icon]));
     tabs.replaceChildren(...list.map((t, i) => {
       const el = document.createElement("div");
       el.className = `tab${t.active ? " active" : ""}${t.private ? " private" : ""}`;
       const title = document.createElement("span");
       title.className = "title";
       title.textContent = `${i + 1}: ${t.title}`;
-      title.addEventListener("mousedown", () => send({ cmd: "focus", index: i }));
+      const focus = () => send({ cmd: "focus", index: i });
+      title.addEventListener("mousedown", focus);
+      const icon = document.createElement("img");
+      if (icons.get(t.id)) {
+        icon.className = "icon";
+        icon.alt = "";
+        icon.draggable = false;
+        icon.addEventListener("mousedown", focus);
+        icon.addEventListener("error", () => icon.remove());
+        icon.src = icons.get(t.id);
+        el.append(icon);
+      }
       const close = document.createElement("button");
       close.className = "close";
       close.textContent = "×";

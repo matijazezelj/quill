@@ -81,7 +81,7 @@ The macOS release app checks GitHub Releases in the background. Choose **quill �
 
 After a successful release, `.github/workflows/homebrew.yml` verifies the latest stable Mac ZIP’s build attestation and updates the version and SHA-256 in the tap. The `HOMEBREW_TAP_DEPLOY_KEY` secret grants write access to the tap only. You can also run **Update Homebrew cask** manually in GitHub Actions.
 
-Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` on GitHub's macOS runner, and clippy, the tests, a release build and the integration tests (`tests/sessions.py`, `tests/security_keys.py`, `tests/phone_passkeys.py`) on its Ubuntu runner for the Linux side. The passkey helper is formatted, linted and tested on both.
+Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` on GitHub's macOS runner, and clippy, the tests, a release build and the integration tests (`tests/sessions.py`, `tests/icons.py`, `tests/security_keys.py`, `tests/phone_passkeys.py`) on its Ubuntu runner for the Linux side. The passkey helper is formatted, linted and tested on both.
 
 For a hotfix, Cargo version `X.Y.Z+N` maps to release `X.Y.Z.N`. Pushing the tag `v$(scripts/version.sh)` runs `.github/workflows/release.yml`: it runs every check in `ci.yml` on the tagged commit, and builds the macOS ZIP and Linux packages in read-only jobs. Nothing is signed or published until the checks pass. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
@@ -178,7 +178,7 @@ Menu:
 | Cmd-= / Cmd-- / Cmd-0 | Zoom in / out / actual size |
 | Ctrl-Cmd-F | Fullscreen |
 
-Clicking a tab in the strip switches to it. With a single tab the strip is hidden, so the page starts at the top of the window. It comes back while there is status to show: a download in progress, its result for 5 seconds, "updating block lists…" or a block-list error.
+Each tab in the strip shows its site's icon, once the tab has loaded. Icons are kept on disk with the sites' other data, a private tab's only in memory. On macOS, an icon that's only offered as SVG, or that's on another host that doesn't let the page read it, isn't shown. Clicking a tab in the strip switches to it. With a single tab the strip is hidden, so the page starts at the top of the window. It comes back while there is status to show: a download in progress, its result for 5 seconds, "updating block lists…" or a block-list error.
 
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` and `yf` resolve a frame's links against that frame's base URL.
 
