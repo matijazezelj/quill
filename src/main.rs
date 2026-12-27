@@ -208,6 +208,7 @@ enum PageCmd {
     LoadStats(LoadStats),
     Webauthn(webauthn::Request),
     WebauthnAbort { id: String },
+    WebauthnUser,
 }
 
 /// How a page's load went, sent once its load event is over.
@@ -291,6 +292,8 @@ struct KeyRequest {
     /// that's been checked.
     site: String,
     creates: bool,
+    /// The user did something in its page meanwhile.
+    user_acted: bool,
     #[cfg_attr(target_os = "macos", expect(dead_code, reason = "held to cancel"))]
     running: Running,
 }
@@ -981,6 +984,9 @@ struct Tab {
     private: bool,
     /// A private tab's own zoom, once changed: nothing about its sites is saved.
     zoom: Option<f64>,
+    /// A passkey or security key request ended without an answer: its pages can't
+    /// ask again until the user does something in one or goes elsewhere.
+    key_needs_user: bool,
 }
 
 /// A loaded set of block lists: (generation, identifiers, the lists that loaded, why others failed).
@@ -1261,6 +1267,7 @@ impl Browser {
             blank_ready: false,
             committed_url: START_URL.to_string(),
             lazy: false,
+            key_needs_user: false,
             playing_video: false,
             pinned: false,
             muted: false,
@@ -1312,6 +1319,7 @@ impl Browser {
 
     fn navigate(&mut self, url: String) {
         let tab = &mut self.current.tabs[self.current.active];
+        tab.key_needs_user = false;
         if tab.blank_ready {
             let _ = tab.webview.load_url(&url);
         } else {
@@ -2117,7 +2125,7 @@ impl Browser {
     fn start_key(&mut self, tab: u64, request: webauthn::Request) {
         if let Err(e) = self.try_start_key(tab, &request) {
             eprintln!("{APP_NAME}: refused a passkey request: {}", e.message);
-            self.reply_key(tab, &request.origin, &request.id, Err(e.name), false);
+            self.reply_key(tab, &request.origin, &request.id, Err(e.name));
         }
     }
 
@@ -2133,13 +2141,24 @@ impl Browser {
             return Err(Failure::refused("passkeys and security keys are off"));
         }
         let active = self.index_of(tab) == Some(self.current.active);
-        if !active || self.cmdline_target.is_some() {
+        let busy = match self.cmdline_target {
+            None => false,
+            // Only how an earlier request ended.
+            Some(CmdTarget::Key) => self.key.is_some(),
             // Never takes the command line from someone typing in it.
+            Some(_) => true,
+        };
+        if !active || busy {
             return Err(Failure::refused("quill is busy"));
         }
         let Some(page) = self.live_tab(tab) else {
             return Err(Failure::refused("the page is gone"));
         };
+        if page.key_needs_user {
+            return Err(Failure::refused(
+                "the last one got no answer, and the user did nothing since",
+            ));
+        }
         let webview = page.webview.webview();
         let url = page.webview.url().unwrap_or_default();
         if url.starts_with("https:")
@@ -2190,6 +2209,8 @@ impl Browser {
     }
 
     fn set_key(&mut self, tab: u64, request: &webauthn::Request, site: String, running: Running) {
+        // Opened anew even if it still shows the last request, to get the focus.
+        self.cmdline_target = None;
         self.key = Some(KeyRequest {
             token: self.key_token,
             tab,
@@ -2197,6 +2218,7 @@ impl Browser {
             origin: request.origin.clone(),
             site,
             creates: request.creates(),
+            user_acted: false,
             running,
         });
     }
@@ -2248,7 +2270,7 @@ impl Browser {
                 self.show_key(text, "wait");
             }
             Err(e) => {
-                self.reply_key(key.tab, &key.origin, &key.id, Err(e.name), false);
+                self.reply_key(key.tab, &key.origin, &key.id, Err(e.name));
                 self.note(&e.message);
             }
         }
@@ -2261,9 +2283,8 @@ impl Browser {
         origin: &str,
         id: &str,
         result: Result<serde_json::Value, &str>,
-        cancelled: bool,
     ) {
-        let js = webauthn::reply_script(origin, id, result, cancelled);
+        let js = webauthn::reply_script(origin, id, result);
         if let Some(tab) = self.live_tab(tab) {
             platform::run_in_quill_world(&tab.webview.webview(), &js);
         }
@@ -2309,7 +2330,15 @@ impl Browser {
     /// command line as it is.
     fn cancel_key(&mut self) {
         if let Some(key) = self.key.take() {
-            self.reply_key(key.tab, &key.origin, &key.id, Err("NotAllowedError"), true);
+            self.key_needs_user(key.tab, true);
+            self.reply_key(key.tab, &key.origin, &key.id, Err("NotAllowedError"));
+        }
+    }
+
+    /// Sets whether a tab's pages have to wait for the user before asking again.
+    fn key_needs_user(&mut self, tab: u64, needs: bool) {
+        if let Some(tab) = self.live_tab(tab) {
+            tab.key_needs_user = needs;
         }
     }
 
@@ -2317,7 +2346,12 @@ impl Browser {
     /// still being typed: the rest of a PIN must not land in the page.
     fn withdraw_key(&mut self) {
         self.show_key("the page cancelled its request · Esc closes", "done");
+        let acted = self.key.as_ref().filter(|k| k.user_acted).map(|k| k.tab);
         self.cancel_key();
+        // Then it's likely what the user did: following a link, or trying again.
+        if let Some(tab) = acted {
+            self.key_needs_user(tab, false);
+        }
     }
 
     /// Closes the command line if it's showing a passkey or security key request.
@@ -2387,13 +2421,10 @@ impl Browser {
                     self.show_key(&format!("{message} · Esc closes"), "done");
                 }
                 let key = self.key.take().unwrap();
-                self.reply_key(
-                    key.tab,
-                    &key.origin,
-                    &key.id,
-                    result.map_err(|e| e.name),
-                    false,
-                );
+                if failed.is_some() && !key.user_acted {
+                    self.key_needs_user(key.tab, true);
+                }
+                self.reply_key(key.tab, &key.origin, &key.id, result.map_err(|e| e.name));
                 if failed.is_none() {
                     self.hide_key();
                 }
@@ -2562,6 +2593,9 @@ impl Browser {
     fn control(&mut self, cmd: control::Command) -> control::Reply {
         use control::{Command, Reply};
         use serde_json::{Value, json};
+        if matches!(cmd, Command::Back | Command::Forward | Command::Reload) {
+            self.current.tabs[self.current.active].key_needs_user = false;
+        }
         let active = &self.current.tabs[self.current.active].webview;
         match cmd {
             Command::Open { url, new_tab } => {
@@ -2682,6 +2716,13 @@ impl Browser {
                         self.start_key(tab, request);
                         return true;
                     }
+                    Ok(PageCmd::WebauthnUser) => {
+                        self.key_needs_user(tab, false);
+                        if let Some(key) = self.key.as_mut().filter(|k| k.tab == tab) {
+                            key.user_acted = true;
+                        }
+                        return true;
+                    }
                     Ok(PageCmd::WebauthnAbort { id }) => {
                         if self
                             .key
@@ -2707,6 +2748,15 @@ impl Browser {
                         ))
                 {
                     return true;
+                }
+                if matches!(
+                    cmd,
+                    Ok(PageCmd::Back
+                        | PageCmd::Forward
+                        | PageCmd::Reload
+                        | PageCmd::ToggleBlocking)
+                ) {
+                    self.key_needs_user(tab, false);
                 }
                 let webview = &self.current.tabs[index].webview;
                 match cmd {
@@ -2850,7 +2900,11 @@ impl Browser {
                         None => self.note("no previous session"),
                     },
                     Ok(PageCmd::LoadStats(_)) => {}
-                    Ok(PageCmd::Webauthn(_) | PageCmd::WebauthnAbort { .. }) => {}
+                    Ok(
+                        PageCmd::Webauthn(_)
+                        | PageCmd::WebauthnAbort { .. }
+                        | PageCmd::WebauthnUser,
+                    ) => {}
                     Ok(PageCmd::FindCount(count)) => {
                         let label = find_label(count.current, count.total, count.capped);
                         let label = serde_json::to_string(&label).unwrap();
@@ -3108,7 +3162,12 @@ impl Browser {
                     && url.len() <= MAX_URL_LEN
                     && allow_navigation(&url)
                 {
+                    let asking = self.key.as_ref().filter(|k| k.tab == tab);
+                    let needs = self.current.tabs[self.current.active].key_needs_user
+                        || asking.is_some_and(|k| !k.user_acted);
                     self.open_tab(&url, self.in_private());
+                    // A page can't get around it by asking from a new tab.
+                    self.current.tabs[self.current.active].key_needs_user = needs;
                 }
             }
             UserEvent::Url { tab, url } => {

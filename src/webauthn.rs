@@ -112,15 +112,10 @@ pub fn check_page(request: &Request, page_url: &str) -> Result<(), Failure> {
 /// The script that answers request `id`, for quill's world: the bridge there
 /// passes it on. It does nothing unless the tab still shows a page of `origin`,
 /// so an answer can't reach a site the tab moved to in the meantime.
-pub fn reply_script(
-    origin: &str,
-    id: &str,
-    result: Result<Value, &str>,
-    cancelled: bool,
-) -> String {
+pub fn reply_script(origin: &str, id: &str, result: Result<Value, &str>) -> String {
     let reply = match result {
         Ok(value) => json!({ "ok": value }),
-        Err(name) => json!({ "error": name, "cancelled": cancelled }),
+        Err(name) => json!({ "error": name }),
     };
     format!(
         "if (self.origin === {}) window.quillKeyReply?.({}, {reply})",
@@ -136,8 +131,8 @@ mod tests {
     #[test]
     fn answers_check_the_page_first() {
         assert_eq!(
-            reply_script("https://a.com", "\"1", Err("NotAllowedError"), true),
-            r#"if (self.origin === "https://a.com") window.quillKeyReply?.("\"1", {"cancelled":true,"error":"NotAllowedError"})"#
+            reply_script("https://a.com", "\"1", Err("NotAllowedError")),
+            r#"if (self.origin === "https://a.com") window.quillKeyReply?.("\"1", {"error":"NotAllowedError"})"#
         );
     }
 }

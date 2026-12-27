@@ -85,6 +85,17 @@ PAGES["button"] = """const b = document.createElement("button");
     b.onclick = () => report("button", () => get());
     document.body.replaceChildren(b);
     report("cancelled", () => get())"""
+# After Esc, tries again from a new document: reloaded, or in a tab of its own.
+PAGES["reload"] = """const n = Number(sessionStorage.asked ?? 0) + 1;
+    sessionStorage.asked = n;
+    report("reload" + n, () => get()).then(() => {
+      if (n === 1) location.reload();
+      else addEventListener("keyup", () => report("reload-key", () => get()), { once: true });
+    })"""
+PAGES["popup"] = """report("cancelled", () => get()).then(() => open("/popped"))"""
+PAGES["popped"] = """report("popped", () => get())"""
+PAGES["leave-asking"] = """get().catch(() => {}); later(3500, () => { location = "/arrived-asking"; })"""
+PAGES["arrived-asking"] = """report("arrived-asking", () => get())"""
 PAGES["blank"] = """post("blank", 1)"""
 PAGES["capabilities"] = """PublicKeyCredential.getClientCapabilities().then((c) => post("capabilities", c.hybridTransport))"""
 
@@ -226,6 +237,28 @@ def check(binary, real, home, origin):
         assert result("arrived") == ""
         keys("-k", "Escape")
 
+        # The page it went to can't ask on its own. What quill still shows about
+        # the old request, or about one that failed, doesn't keep a new tab from
+        # asking, and Esc then ends the new request.
+        visit("leave-asking")
+        asked = count("request")
+        assert result("arrived-asking") == {"error": "NotAllowedError"}
+        assert count("request") == asked
+        visit("discover")
+        screenshot("after-leave")
+        phone.write_text("decline")
+        assert result("discover") == {"error": "NotAllowedError"}
+        visit("discover")
+        phone.write_text("approve")
+        assert "ok" in result("discover")
+        visit("abort")
+        assert result("abort") == {"error": "AbortError"}
+        cancelled = count("cancelled")
+        visit("discover")
+        keys("-k", "Escape")
+        assert result("discover") == {"error": "NotAllowedError"}
+        assert count("cancelled") == cancelled + 1
+
         # After Esc the page can't ask again until the user does something.
         visit("again")
         asked = count("request")
@@ -238,6 +271,25 @@ def check(binary, real, home, origin):
         time.sleep(0.7)
         keys("-k", "Escape")
         assert result("after-key") == {"error": "NotAllowedError"}
+
+        # Nor from a new document, until the user does something there.
+        visit("reload")
+        asked = count("request")
+        keys("-k", "Escape")
+        assert result("reload1") == {"error": "NotAllowedError"}
+        assert result("reload2") == {"error": "NotAllowedError"}
+        assert count("request") == asked, "asked again after reloading"
+        keys("i")
+        wait_for(lambda: count("request") > asked, "the request after a key press")
+        time.sleep(0.7)
+        keys("-k", "Escape")
+        assert result("reload-key") == {"error": "NotAllowedError"}
+        visit("popup")
+        asked = count("request")
+        keys("-k", "Escape")
+        assert result("cancelled") == {"error": "NotAllowedError"}
+        assert result("popped") == {"error": "NotAllowedError"}
+        assert count("request") == asked, "asked again from a new tab"
 
         # A link hint counts as doing something. No Shift first, as in keys():
         # the page would see it. If the first key gets lost, the rest still works.
