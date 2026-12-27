@@ -269,7 +269,10 @@ pub mod tests {
             ("https://a.b.example.co.uk", Some("b.example.co.uk"), true),
             ("http://localhost", None, true),
             ("http://localhost:8080", Some("localhost"), true),
+            ("https://ann.github.io", Some("ann.github.io"), true),
             // Someone else's.
+            ("https://login.example.com", Some(".example.com"), false),
+            ("http://localhost.evil.com", Some("localhost"), false),
             ("https://example.com", Some("example.org"), false),
             ("https://example.com", Some("login.example.com"), false),
             ("https://badexample.com", Some("example.com"), false),

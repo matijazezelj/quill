@@ -6,8 +6,8 @@
 //! that into the phone's language and checks the answer, and `phone` does the
 //! talking, through `pxp`.
 //!
-//! `pxp` logs tunnel addresses and handshake bytes through `tracing`: never
-//! install a `tracing` subscriber here.
+//! `pxp` logs tunnel addresses and handshake bytes through `tracing`, so
+//! Cargo.toml compiles all of that out.
 
 pub mod ctap;
 pub mod phone;

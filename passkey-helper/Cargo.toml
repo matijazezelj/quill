@@ -19,6 +19,8 @@ serde_cbor_2 = "0.13"
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt", "sync", "time"] }
+# Only to compile out what the libraries log: pxp logs handshake bytes.
+tracing = { version = "0.1", features = ["max_level_off"] }
 url = "2"
 
 [dev-dependencies]
