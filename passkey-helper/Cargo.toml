@@ -1,0 +1,40 @@
+[package]
+name = "quill-passkey"
+version = "0.6.2"
+edition = "2024"
+publish = false
+description = "Lets quill use passkeys on a phone, over FIDO hybrid transport"
+
+# On its own, so that nothing here is linked into quill.
+[workspace]
+
+[dependencies]
+base64 = "=0.22.1"
+publicsuffix = "=2.3.0"
+# QR code, Bluetooth, tunnel and encryption. LGPL-2.1-or-later.
+pxp = "=0.1.0"
+qrcode = { version = "=0.14.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_cbor_2 = "0.13"
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt", "sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+# Reads the QR code back.
+rqrr = { version = "0.10", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# bluez-async 0.8.2 hides every adapter whose BlueZ DeviceID is not `usb:`. This
+# copy is 0.8.2 plus the upstream fix, vendor/bluez-async-pr411.patch. Drop it
+# once btleplug depends on bluez-async 0.9.
+[patch.crates-io]
+bluez-async = { path = "vendor/bluez-async" }
