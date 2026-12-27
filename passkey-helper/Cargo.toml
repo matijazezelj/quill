@@ -36,5 +36,9 @@ panic = "abort"
 # bluez-async 0.8.2 hides every adapter whose BlueZ DeviceID is not `usb:`. This
 # copy is 0.8.2 plus the upstream fix, vendor/bluez-async-pr411.patch. Drop it
 # once btleplug depends on bluez-async 0.9.
+#
+# pxp is 0.1.0 from crates.io plus vendor/pxp-macos.patch: Bluetooth L2CAP, which
+# this program never uses, is left out on macOS, where it doesn't build.
 [patch.crates-io]
 bluez-async = { path = "vendor/bluez-async" }
+pxp = { path = "vendor/pxp" }

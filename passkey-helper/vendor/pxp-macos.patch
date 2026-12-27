@@ -1,0 +1,59 @@
+--- a/pxp/Cargo.toml
++++ b/pxp/Cargo.toml
+@@ -44,11 +44,6 @@
+ [dependencies.base64-url]
+ version = "3.0.0"
+ 
+-[dependencies.bluer]
+-version = "0.17"
+-features = ["l2cap"]
+-default-features = false
+-
+ [dependencies.btleplug]
+ version = "0.11.7"
+ 
+@@ -82,6 +77,7 @@
+ 
+ [dependencies.serde]
+ version = "1.0.110"
++features = ["derive"]
+ 
+ [dependencies.serde-indexed]
+ version = "0.2.0"
+@@ -128,3 +124,8 @@
+     "serde",
+     "v4",
+ ]
++
++[target.'cfg(target_os = "linux")'.dependencies.bluer]
++version = "0.17"
++features = ["l2cap"]
++default-features = false
+--- a/pxp/src/connection_stages.rs
++++ b/pxp/src/connection_stages.rs
+@@ -8,6 +8,7 @@
+ use super::crypto::{derive, KeyPurpose};
+ use super::data_channel::{PxpDataChannel, WebSocketDataChannel};
+ use super::known_devices::{ClientNonce, PxpKnownDevice, PxpKnownDeviceInfoStore};
++#[cfg(target_os = "linux")]
+ use super::l2cap::L2capDataChannel;
+ use super::protocol::{self, PxpTunnelConnectionType, TunnelNoiseState};
+ use super::qr_code_device::PxpQrCodeDevice;
+@@ -306,6 +307,7 @@
+ async fn connect_data_channel(
+     input: &ConnectionInput,
+ ) -> Result<Box<dyn PxpDataChannel>, PxpError> {
++    #[cfg(target_os = "linux")]
+     if let Some(ble) = input.ble {
+         match L2capDataChannel::connect(ble.address, ble.address_type, ble.psm).await {
+             Ok(channel) => {
+--- a/pxp/src/lib.rs
++++ b/pxp/src/lib.rs
+@@ -28,6 +28,7 @@
+ mod data_channel;
+ mod digit_encode;
+ mod get_info;
++#[cfg(target_os = "linux")]
+ mod l2cap;
+ mod protocol;
+ 

@@ -1607,8 +1607,6 @@ dependencies = [
 [[package]]
 name = "pxp"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a68da311ec7a720ec6e41339fb6d593966d38d7f4b251277d1021484d9d8cdd"
 dependencies = [
  "aes 0.8.4",
  "async-trait",

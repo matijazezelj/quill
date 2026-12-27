@@ -3,7 +3,7 @@
 Lets quill use passkeys on a phone: it shows a QR code, finds the phone over
 Bluetooth and talks to it through the phone maker's tunnel server (FIDO hybrid
 transport). quill starts one process per request. Not connected to quill yet,
-and Linux only until `pxp` is patched for macOS.
+and not built on macOS yet.
 
 It takes one line of JSON on stdin and writes one event per line to stdout.
 Closing stdin cancels. Requests end after 2 minutes.
