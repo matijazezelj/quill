@@ -92,6 +92,25 @@ PAGES = {
           fetch("/login").then((r) => post("login", r.status), () => post("login", "refused"));
           post("said", said);
         })""",
+    # A chooser, opened as the user presses a key: right after asking, or right before.
+    "chooser": """const input = document.getElementById("typed");
+        input.blur();
+        input.type = location.hash.slice(1);
+        addEventListener("keydown", (e) => {
+          if (e.key !== "i") return;
+          get({ userVerification: "required" }).then(() => {}, (e) => post("chooser", e.name));
+          later(350, () => { input.click(); post("clicked", navigator.userActivation.isActive); });
+        })""",
+    "chosen": """const input = document.getElementById("typed");
+        input.blur();
+        input.type = location.hash.slice(1);
+        addEventListener("keydown", (e) => {
+          if (e.key !== "i") return;
+          // Else the file chooser gets it too, and searches for it.
+          e.preventDefault();
+          input.click();
+          later(1000, () => get().then(() => {}, (e) => post("chosen", e.name)));
+        })""",
     "waits": """get({ userVerification: "required" }).then(() => post("waits", "answered"), (e) => post("waits", e.name))""",
     "make": """report("make", () => create("carol", 3, { authenticatorSelection: { userVerification: "required" } }))""",
     "strict": """report("strict", () => get({ allowCredentials: fromHash(), userVerification: "required" }))""",
@@ -352,6 +371,36 @@ def check(binary, home, origin):
         wait_for(lambda: count("wait") > waiting, "the whole PIN to reach the key")
         keys("-k", "Escape")
         assert result("dialogs") == "NotAllowedError"
+
+        # Nor do the choosers a key press lets it open. The key that made the page
+        # ask isn't taken for the start of the PIN.
+        for kind in ("file", "color"):
+            visit("chooser#" + kind)
+            time.sleep(1)
+            opened = count("open")
+            keys("i")
+            assert result("clicked") is True
+            wait_for(lambda: count("open") > opened, "the page to ask")
+            time.sleep(1)
+            waiting = count("wait")
+            keys("1234", "-k", "Return")
+            wait_for(lambda: count("wait") > waiting, f"the PIN, not the {kind} chooser")
+            keys("-k", "Escape")
+            assert result("chooser") == "NotAllowedError"
+
+            # One that's open already keeps the page from asking, until it's closed.
+            opened = count("open")
+            visit("chosen#" + kind)
+            time.sleep(1)
+            keys("i")
+            assert result("chosen") == "NotAllowedError"
+            assert count("open") == opened, kind
+            compositor = next(runtime.glob("sway-ipc.*.sock"))
+            sp.run(["swaymsg", "-s", str(compositor), '[title="Select|Pick|Colou?r"] kill'], env=env, check=True)
+            time.sleep(1)
+            visit("waits", opens=1)
+            keys("-k", "Escape")
+            assert result("waits") == "NotAllowedError"
 
         # An answer that doesn't fit the request isn't passed on.
         for how in ("site", "untouched", "unverified", "credential"):

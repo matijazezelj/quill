@@ -16,7 +16,7 @@
 //! Content blocking uses WebKit's compiled rule lists, kept in WebKit's own
 //! store so a list is only compiled again when it changes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::{self, NonNull};
@@ -24,8 +24,10 @@ use std::rc::Rc;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
-use objc2::{DeclaredClass, MainThreadOnly, Message, define_class, msg_send};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, NSObject, ProtocolObject, Sel};
+use objc2::{
+    ClassType, DeclaredClass, MainThreadOnly, Message, class, define_class, msg_send, sel,
+};
 use objc2_core_foundation::{CFArray, CFDate, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse,
@@ -38,10 +40,11 @@ use objc2_security::{
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKDownload, WKDownloadDelegate,
-    WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationResponse, WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler,
-    WKScriptMessageHandlerWithReply, WKUserContentController, WKUserScript,
-    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKFrameInfo, WKFullscreenState, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
+    WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKOpenPanelParameters,
+    WKScriptMessage, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKUIDelegate,
+    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 pub use crate::web::{
@@ -362,6 +365,170 @@ define_class!(
         }
     }
 );
+
+struct DialogIvars {
+    wry: Retained<ProtocolObject<dyn WKUIDelegate>>,
+    prompting: Rc<Cell<bool>>,
+    choosing: Cell<bool>,
+}
+
+// Sits in front of wry's delegate for the one dialog it shows for pages, the
+// file panel, and hands everything else to it.
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = DialogIvars]
+    struct DialogGuard;
+
+    impl DialogGuard {
+        #[unsafe(method(respondsToSelector:))]
+        fn responds_to_selector(&self, sel: Sel) -> bool {
+            // SAFETY: plain NSObject respondsToSelector: on ourselves.
+            let ours: bool = unsafe { msg_send![super(self), respondsToSelector: sel] };
+            ours || self.ivars().wry.respondsToSelector(sel)
+        }
+
+        #[unsafe(method(forwardingTargetForSelector:))]
+        fn forwarding_target(&self, _sel: Sel) -> *mut AnyObject {
+            // Only reached for selectors we don't implement; ivars keep wry's delegate alive.
+            Retained::as_ptr(&self.ivars().wry) as *mut AnyObject
+        }
+    }
+
+    unsafe impl NSObjectProtocol for DialogGuard {}
+
+    unsafe impl WKUIDelegate for DialogGuard {
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn run_open_panel(
+            &self,
+            web_view: &WKWebView,
+            parameters: &WKOpenPanelParameters,
+            frame: &WKFrameInfo,
+            handler: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
+        ) {
+            let ivars = self.ivars();
+            if ivars.prompting.get() || ivars.choosing.get() {
+                handler.call((ptr::null_mut(),));
+                return;
+            }
+            ivars.choosing.set(true);
+            // SAFETY: forwarding WebKit's own live arguments to wry's delegate, which
+            // shows the panel, waits for it and calls the handler exactly once.
+            unsafe {
+                ivars
+                    .wry
+                    .webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler(
+                        web_view, parameters, frame, handler,
+                    );
+            }
+            ivars.choosing.set(false);
+        }
+    }
+);
+
+/// The web view doesn't keep its delegate alive, so this does.
+pub struct Dialogs(Retained<DialogGuard>);
+
+impl Dialogs {
+    /// Whether the page's file panel is open.
+    pub fn choosing(&self) -> bool {
+        self.0.ivars().choosing.get()
+    }
+}
+
+/// Keeps a page's file panel away while `prompting`: it takes the keyboard, and
+/// with it a PIN. The page is told it was dismissed.
+pub fn hold_dialogs(web_view: &WKWebView, prompting: Rc<Cell<bool>>) -> Dialogs {
+    let mtm = MainThreadMarker::new().expect("dialogs held off the main thread");
+    // SAFETY: on the main thread with a live web view; wry sets its delegate
+    // once, while building, and never again, so it can't replace ours later.
+    unsafe {
+        let wry = web_view.UIDelegate().expect("wry set no UI delegate");
+        let guard = mtm.alloc::<DialogGuard>().set_ivars(DialogIvars {
+            wry,
+            prompting,
+            choosing: Cell::new(false),
+        });
+        let guard: Retained<DialogGuard> = msg_send![super(guard), init];
+        web_view.setUIDelegate(Some(ProtocolObject::from_ref(&*guard)));
+        Dialogs(guard)
+    }
+}
+
+/// Whether the page may go full screen. It gets a window of its own for that, which
+/// takes the keyboard and doesn't show quill's prompts.
+pub fn allow_fullscreen(web_view: &WKWebView, allow: bool) {
+    // SAFETY: a live web view, on the main thread.
+    unsafe {
+        web_view
+            .configuration()
+            .preferences()
+            .setElementFullscreenEnabled(allow);
+    }
+}
+
+/// Whether the page is full screen, or on its way there or back.
+pub fn is_fullscreen(web_view: &WKWebView) -> bool {
+    // SAFETY: plain getter on a live web view, on the main thread.
+    unsafe { web_view.fullscreenState() != WKFullscreenState::NotInFullscreen }
+}
+
+type Keyboard = (Retained<WKWebView>, Rc<Cell<bool>>);
+
+thread_local! {
+    /// The web view that keeps the keyboard, and while what.
+    static KEYBOARD: RefCell<Option<Keyboard>> = const { RefCell::new(None) };
+}
+
+/// While `prompting`, `web_view` gives the keyboard up only to a click. Otherwise a
+/// page would get it, and the rest of a PIN, by focusing a field: WebKit then makes
+/// the page's view the first responder.
+pub fn keep_keyboard(web_view: &WKWebView, prompting: Rc<Cell<bool>>) {
+    KEYBOARD.set(Some((web_view.retain(), prompting)));
+    let sel = sel!(resignFirstResponder);
+    // SAFETY: on the main thread. `class` is wry's subclass of WKWebView, which
+    // doesn't have the method itself, so this overrides the inherited one with the
+    // same signature.
+    unsafe {
+        let class: &AnyClass = msg_send![web_view, class];
+        let inherited = class.instance_method(sel).expect("a view is a responder");
+        let types = objc2::ffi::method_getTypeEncoding(inherited);
+        let resign: unsafe extern "C-unwind" fn(&WKWebView, Sel) -> Bool = resign_first_responder;
+        let imp: Imp = std::mem::transmute(resign);
+        let added = objc2::ffi::class_addMethod(ptr::from_ref(class).cast_mut(), sel, imp, types);
+        assert!(
+            added.as_bool(),
+            "wry's web view decides about its focus itself"
+        );
+    }
+}
+
+unsafe extern "C-unwind" fn resign_first_responder(this: &WKWebView, _: Sel) -> Bool {
+    let kept = KEYBOARD.with_borrow(|k| {
+        k.as_ref()
+            .is_some_and(|(view, prompting)| ptr::eq(&**view, this) && prompting.get())
+    });
+    if kept && !clicking() {
+        return Bool::NO;
+    }
+    // SAFETY: the method this overrides, on the same live view.
+    Bool::new(unsafe { msg_send![super(this, WKWebView::class()), resignFirstResponder] })
+}
+
+/// Whether the event being handled is the press of a mouse button.
+fn clicking() -> bool {
+    // NSEventType's left, right and other mouse down.
+    const DOWN: [usize; 3] = [1, 3, 25];
+    // SAFETY: plain getters on the main thread, where views get their focus.
+    unsafe {
+        let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+        let event: Option<Retained<AnyObject>> = msg_send![&app, currentEvent];
+        event.is_some_and(|event| {
+            let kind: usize = msg_send![&event, type];
+            DOWN.contains(&kind)
+        })
+    }
+}
 
 struct Download {
     // Retained so the identity check can't match a new object at a freed address.

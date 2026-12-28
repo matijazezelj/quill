@@ -79,6 +79,9 @@
       const table = (flags) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
       let at = 13 + table(u8(10));
       while (u8(at) === 0x21) {
+        // Decoders take these to have their fixed length, whatever they say.
+        const length = { 0x01: 12, 0xf9: 4, 0xff: 11, 0xfe: u8(at + 2) }[u8(at + 1)];
+        if (u8(at + 2) !== length) throw new Error("odd extension");
         at += 2;
         while (u8(at)) at += u8(at) + 1;
         at += 1;
@@ -93,11 +96,14 @@
         const marker = u8(at + 1);
         if (marker === 0xff) { at += 1; continue; }
         if (marker === 0xda) break;
+        // These have no length to go by, and no place before the picture.
+        if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd9)) throw new Error("odd marker");
         if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
           found.push([view.getUint16(at + 7), view.getUint16(at + 5)]);
         }
         at += 2 + view.getUint16(at + 2);
       }
+      if (found.length !== 1) throw new Error("not one frame");
       return found;
     }
     if (text(0, 4) === "RIFF" && text(8, 4) === "WEBP") {

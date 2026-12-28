@@ -934,8 +934,9 @@ struct Tab {
     /// Declared before `webview` so it stops observing before the web view goes.
     _url_watch: platform::UrlWatch,
     webview: WebView,
-    /// Declared after `webview` so it's dropped after it.
+    /// Declared after `webview` so they're dropped after it.
     _nav_guard: platform::NavGuard,
+    dialogs: platform::Dialogs,
     /// The response its main frame last showed, kept by the navigation guard.
     headers: platform::HeadersSlot,
     /// The server redirects its main frame last went through, kept by the navigation guard.
@@ -1001,7 +1002,6 @@ struct Browser {
     /// What the command line is open for, if it is.
     cmdline_target: Option<CmdTarget>,
     /// The command line shows a passkey or security key request.
-    #[cfg(target_os = "linux")]
     key_prompt: Rc<Cell<bool>>,
     /// Completion rows the command line is showing.
     cmdline_rows: usize,
@@ -1072,6 +1072,9 @@ impl Browser {
             },
         )
         .expect("cannot create command line");
+        let key_prompt = Rc::default();
+        #[cfg(target_os = "macos")]
+        platform::keep_keyboard(&cmdline.webview(), Rc::clone(&key_prompt));
         let user_dirs = directories::UserDirs::new().unwrap_or_else(|| fail("no home folder"));
         let downloads_dir = user_dirs
             .download_dir()
@@ -1119,8 +1122,7 @@ impl Browser {
             strip,
             cmdline,
             cmdline_target: None,
-            #[cfg(target_os = "linux")]
-            key_prompt: Rc::default(),
+            key_prompt,
             cmdline_rows: 0,
             history,
             sessions,
@@ -1226,8 +1228,7 @@ impl Browser {
         let webview = build_in(builder, host).expect("cannot create webview");
         #[cfg(target_os = "macos")]
         platform::allow_pinch_zoom(&webview.webview());
-        #[cfg(target_os = "linux")]
-        platform::hold_dialogs(&webview.webview(), self.key_prompt.clone());
+        let dialogs = platform::hold_dialogs(&webview.webview(), self.key_prompt.clone());
         #[cfg(target_os = "linux")]
         let content = platform::tab_content(&webview.webview(), INJECT_JS, on_page_msg);
         #[cfg(target_os = "linux")]
@@ -1256,6 +1257,7 @@ impl Browser {
             _url_watch: url_watch,
             webview,
             _nav_guard: nav_guard,
+            dialogs,
             headers,
             redirects,
             content,
@@ -1618,8 +1620,9 @@ impl Browser {
         self.show_cmdline(target, "");
         let rows = self.pick_rows("");
         let js = format!(
-            "openPick({}, {rows})",
-            serde_json::to_string(prompt).unwrap()
+            "openPick({}, {rows}, {})",
+            serde_json::to_string(prompt).unwrap(),
+            target.is_key()
         );
         let _ = self.cmdline.evaluate_script(&js);
     }
@@ -1993,8 +1996,7 @@ impl Browser {
         if !target.is_key() {
             self.cancel_key();
         }
-        #[cfg(target_os = "linux")]
-        self.key_prompt.set(target.is_key());
+        self.hold_pages(target.is_key());
         self.cmdline_target = Some(target);
         self.cmdline_rows = 0;
         self.raise(&self.cmdline);
@@ -2004,6 +2006,18 @@ impl Browser {
         if !js.is_empty() {
             let _ = self.cmdline.evaluate_script(js);
         }
+    }
+
+    /// Keeps pages from taking the keyboard while a passkey or security key prompt
+    /// is open.
+    fn hold_pages(&self, hold: bool) {
+        #[cfg(target_os = "macos")]
+        if self.key_prompt.get() != hold {
+            for tab in &self.current.tabs {
+                platform::allow_fullscreen(&tab.webview.webview(), !hold);
+            }
+        }
+        self.key_prompt.set(hold);
     }
 
     /// Searches the active tab's page; `done` keeps the matches and shows the
@@ -2097,8 +2111,7 @@ impl Browser {
     fn close_cmdline(&mut self) {
         self.picks.clear();
         self.cmdline_target = None;
-        #[cfg(target_os = "linux")]
-        self.key_prompt.set(false);
+        self.hold_pages(false);
         self.cmdline_rows = 0;
         let _ = self.cmdline.set_visible(false);
         let _ = self.current.tabs[self.current.active].webview.focus();
@@ -2164,6 +2177,10 @@ impl Browser {
         if !active || busy {
             return Err(Failure::refused("quill is busy"));
         }
+        // It would keep the keyboard, and get the PIN.
+        if self.current.tabs.iter().any(|t| t.dialogs.choosing()) {
+            return Err(Failure::refused("a page has a chooser open"));
+        }
         let Some(page) = self.live_tab(tab) else {
             return Err(Failure::refused("the page is gone"));
         };
@@ -2180,6 +2197,10 @@ impl Browser {
             return Err(Failure::new_security(
                 "this page's certificate isn't trusted",
             ));
+        }
+        #[cfg(target_os = "macos")]
+        if platform::is_fullscreen(&webview) {
+            return Err(Failure::refused("the page is full screen"));
         }
         webauthn::check_page(request, &url)?;
         self.key_token += 1;
@@ -2393,6 +2414,15 @@ impl Browser {
             return;
         };
         let purpose = if key.creates { "register" } else { "sign in" };
+        // It may have been on its way there when the prompt opened.
+        #[cfg(target_os = "macos")]
+        if matches!(step, Progress::Pin { .. })
+            && platform::is_fullscreen(&self.current.tabs[self.current.active].webview.webview())
+        {
+            self.cancel_key();
+            self.hide_key();
+            return;
+        }
         match step {
             Progress::Scan { site, code } => {
                 key.site = site_label(&site);

@@ -33,11 +33,12 @@ use webkit2gtk::glib::translate::{
     FromGlibPtrContainer, FromGlibPtrFull, ToGlibPtr, from_glib_none,
 };
 use webkit2gtk::{
-    AuthenticationRequestExt, Download, DownloadExt, LoadEvent, NavigationPolicyDecision,
-    NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
-    ResponsePolicyDecisionExt, URIRequestExt, URIResponse, URIResponseExt,
-    UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
-    UserScriptInjectionTime, WebContext, WebContextExt, WebView, WebViewExt,
+    AuthenticationRequestExt, ColorChooserRequestExt, Download, DownloadExt, FileChooserRequest,
+    FileChooserRequestExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
+    PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt,
+    URIRequestExt, URIResponse, URIResponseExt, UserContentInjectedFrames, UserContentManager,
+    UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebView,
+    WebViewExt,
 };
 
 pub use crate::web::{
@@ -773,9 +774,48 @@ pub fn tab_content(
     manager
 }
 
+/// The file choosers a page has open: WebKit lets go of a request once its chooser
+/// is closed. The desktop may show them, so there's not always a window to find.
+#[derive(Clone, Default)]
+pub struct Dialogs(Rc<RefCell<Vec<glib::WeakRef<FileChooserRequest>>>>);
+
+impl Dialogs {
+    /// Whether a chooser is open. For the other kinds, like the one for colours,
+    /// WebKit opens a dialog here. quill has none of its own.
+    pub fn choosing(&self) -> bool {
+        self.0.borrow().iter().any(|r| r.upgrade().is_some())
+            || gtk::Window::list_toplevels()
+                .iter()
+                .any(|w| w.is::<gtk::Dialog>() && w.is_visible())
+    }
+
+    fn opened(&self, request: &FileChooserRequest) {
+        let mut open = self.0.borrow_mut();
+        open.retain(|r| r.upgrade().is_some());
+        open.push(request.downgrade());
+    }
+}
+
 /// Keeps a page's dialogs away while `prompting`: they take the keyboard, and with
 /// it the rest of a PIN. The page is told they were dismissed.
-pub fn hold_dialogs(web_view: &WebView, prompting: Rc<Cell<bool>>) {
+pub fn hold_dialogs(web_view: &WebView, prompting: Rc<Cell<bool>>) -> Dialogs {
+    let dialogs = Dialogs::default();
+    let (held, open) = (prompting.clone(), dialogs.clone());
+    web_view.connect_run_file_chooser(move |_, request| {
+        if held.get() {
+            request.cancel();
+        } else {
+            open.opened(request);
+        }
+        held.get()
+    });
+    let held = prompting.clone();
+    web_view.connect_run_color_chooser(move |_, request| {
+        if held.get() {
+            request.cancel();
+        }
+        held.get()
+    });
     let held = prompting.clone();
     web_view.connect_script_dialog(move |_, _| held.get());
     let held = prompting.clone();
@@ -786,6 +826,7 @@ pub fn hold_dialogs(web_view: &WebView, prompting: Rc<Cell<bool>>) {
         }
         prompting.get()
     });
+    dialogs
 }
 
 /// Calls `on_message` with each request posted to `KEY_HANDLER_NAME`, and with
