@@ -2,9 +2,9 @@
 
 A minimal, keyboard-driven browser for macOS (Apple Silicon) and Linux, built on wry/tao (WKWebView on macOS, WebKitGTK on Linux).
 
-[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.6.2](https://github.com/matijazezelj/quill/releases/tag/v0.6.2)
+[Feature overview](https://matijazezelj.github.io/quill/) · [Download quill 0.7.0](https://github.com/matijazezelj/quill/releases/tag/v0.7.0)
 
-**New in 0.6.2** — Link hints work on SVG links, the command line keeps your typing when another app opens a tab, and the window title no longer stays on `[insert]` after you submit a form.
+**New in 0.7.0** — Sign in with a [passkey on your phone or a USB security key](#passkeys-and-security-keys), off by default, and see each site's icon in the tab strip.
 
 ![Three tabs with yellow link hints on the Rust homepage](docs/screenshots/hints.png)
 
@@ -16,7 +16,7 @@ On Apple Silicon Macs running macOS 15 or later, install from the [Homebrew tap]
 
 The cask and Mac ZIP both install the same Developer ID signed app, notarised by Apple. See the [release notes](https://github.com/matijazezelj/quill/releases/latest) for first-launch instructions.
 
-**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.6.2-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
+**Upgrading from 0.3.0 or earlier on macOS?** Quit quill and replace the app with the copy from `quill-0.7.0-macos-arm64.zip`. Starting with 0.3.1, the release app checks for [updates](#releases) automatically. Linux users can choose a [package or AppImage](#linux).
 
 ## Build and run
 
@@ -39,18 +39,18 @@ Local builds are signed ad hoc. The app has the bundle ID `dev.quill.browser` an
 
 WebKit keeps the bundled app's cookies and site data in `~/Library/WebKit/dev.quill.browser/`, while the bare binary (`cargo run`) uses `~/Library/WebKit/quill/`. On its first install the script copies the binary's store into the app's folder (only if that folder doesn't exist yet), so logins carry over once; after that the two are separate. History, session and the control socket are shared, so only one of them can run at a time.
 
-WebKit's own passkeys need Apple's restricted browser entitlement, which quill doesn't have. Passkeys on a phone and USB security keys work instead, as experiments: see [Linux](#linux), where they're described.
+WebKit's own passkeys need Apple's restricted browser entitlement, which quill doesn't have. [Passkeys on a phone and USB security keys](#passkeys-and-security-keys) work instead, as experiments.
 
 ## Linux
 
-Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.6.2, run the matching command in the download folder.
+Choose one x86-64 download from [GitHub Releases](https://github.com/matijazezelj/quill/releases). For 0.7.0, run the matching command in the download folder.
 
 | Format | Install or run |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./quill_0.6.2-1_amd64.deb` |
-| Fedora | `sudo dnf install ./quill-0.6.2-1.x86_64.rpm` |
-| Arch | `sudo pacman -U ./quill-0.6.2-1-x86_64.pkg.tar.zst` |
-| AppImage | `chmod +x quill-0.6.2-x86_64.AppImage && ./quill-0.6.2-x86_64.AppImage` |
+| Ubuntu / Debian | `sudo apt install ./quill_0.7.0-1_amd64.deb` |
+| Fedora | `sudo dnf install ./quill-0.7.0-1.x86_64.rpm` |
+| Arch | `sudo pacman -U ./quill-0.7.0-1-x86_64.pkg.tar.zst` |
+| AppImage | `chmod +x quill-0.7.0-x86_64.AppImage && ./quill-0.7.0-x86_64.AppImage` |
 
 All four ship the pinned block lists and use system WebKitGTK. The AppImage needs glibc 2.34+, GTK 3, WebKitGTK 4.1 (2.40+), libfido2, libdbus and GStreamer’s good plugins installed separately. If FUSE is unavailable, pass `--appimage-extract-and-run`. The Arch `PKGBUILD` lets you run `makepkg -si` in a clean directory. It verifies and repackages the release DEB.
 
@@ -69,9 +69,26 @@ Everything in this README applies, with these differences:
 - The WebKit code is `src/linux.rs`. WebKitGTK doesn't say which frame a navigation is for, so the table under [Security](#security) is applied in two steps: every navigation must pass the subframe column when it's requested, and the main frame's must also pass its own column when its load starts, is redirected and gets its response.
 - Sound and video need GStreamer's plugins: on Arch `gst-plugins-good` (`sudo pacman -S gst-plugins-good`), plus `gst-plugins-base`, `gst-plugins-bad` and `gst-libav` for more formats. Without them WebKitGTK ends the page's process when an audio element plays (it prints `GStreamer element autoaudiosink not found` first), which takes down ordinary sites such as news front pages, and WebKit's switches for turning media off don't prevent that. `gst-inspect-1.0 --exists autoaudiosink` tells whether the plugin is there. quill loads a page whose process ended again once, and shows a blank page instead if it ends again within a minute.
 - A page that navigates itself to a `blob:` WebKit can't show gets no download: WebKitGTK ends such a download without writing anything. `blob:` and `data:` links with a `download` attribute ("export CSV") are saved as on macOS.
-- Passkeys on a phone work as an experiment, off by default: set `enabled = true` under `[passkeys]` in `config.toml`, press `SPC R` and open the site in a new tab. Scan the code quill shows and approve on the phone. Both need Bluetooth, which only proves the phone is nearby, and the internet: the phone maker's server passes the encrypted messages on, and sees your IP address but not the site. A program of its own does this (`passkey-helper/`), installed as `lib/quill/quill-passkey`. If security keys are on too, quill asks which to use. It covers the same pages as security keys, below.
-- USB security keys such as YubiKeys work as an experiment, off by default. Set `enabled = true` under `[security_keys]` in `config.toml`, press `SPC R` and open the site in a new tab. The prompts (PIN, touch, which account) are in the command line and name the site's domain; Esc cancels. With several keys plugged in, touch the one to use. Set a PIN with another tool first, as quill can't. It covers sites opened over https themselves, not iframes, and has no passkey autofill or attestation (sites aren't told the key's model). No released WebKitGTK supports WebAuthn ([bug 205350](https://bugs.webkit.org/show_bug.cgi?id=205350)), and WebKit's own on macOS needs that entitlement, so quill provides it with libfido2 (`src/security_key.rs`): the system's on Linux, a built-in one on macOS. For everything else, `SPC B` hands the page to another browser.
 - `gs` lists the certificates the server sent, so the root is usually missing, and names each by its common name.
+
+## Passkeys and security keys
+
+Both work on macOS and Linux, as experiments, and are off by default. Turn on what you need in `config.toml` (Cmd-, or Ctrl-, opens it). A file from before 0.7.0 doesn't have these sections yet, so add them. Otherwise change `false` to `true`:
+
+```toml
+[passkeys]
+enabled = true
+
+[security_keys]
+enabled = true
+```
+
+Then press `SPC R` and open the site in a new tab. If both are on, quill asks which to use. Its prompts are in the command line and name the site's domain, and Esc cancels. After a request that got no answer, the site can't ask again until you do something in its page.
+
+- **Passkeys on a phone:** scan the code quill shows and approve on the phone. The phone and this computer both need Bluetooth, which only proves the phone is nearby, and the internet: the phone maker's server passes the encrypted messages on, and sees your IP address but not the site. On macOS, allow quill to use Bluetooth when asked. A program of its own does this (`passkey-helper/`), installed with quill.
+- **USB security keys** such as YubiKeys: enter the PIN if asked, then touch the key. With several plugged in, touch the one to use. Set a PIN with another tool first, as quill can't. It uses libfido2 (`src/security_key.rs`): the system's on Linux, a built-in one on macOS.
+
+They work on sites opened over https themselves, not in iframes. There's no passkey autofill, and sites aren't told the key's model (attestation). WebKit's own passkeys aren't available to quill: on macOS they need Apple's restricted browser entitlement, and no released WebKitGTK supports WebAuthn ([bug 205350](https://bugs.webkit.org/show_bug.cgi?id=205350)). For everything else, `SPC B` hands the page to another browser.
 
 ## Releases
 
@@ -85,7 +102,7 @@ Every push to `master` and every pull request runs `.github/workflows/ci.yml`: `
 
 For a hotfix, Cargo version `X.Y.Z+N` maps to release `X.Y.Z.N`. Pushing the tag `v$(scripts/version.sh)` runs `.github/workflows/release.yml`: it runs every check in `ci.yml` on the tagged commit, and builds the macOS ZIP and Linux packages in read-only jobs. Nothing is signed or published until the checks pass. A separate publish job checks the build digests, attests the downloads and publishes them. The release notes list the commit subjects since the previous tag (version bumps left out), so write subjects that read well there. To check that a download came from that workflow:
 
-    gh attestation verify quill-0.6.2-macos-arm64.zip -R matijazezelj/quill
+    gh attestation verify quill-0.7.0-macos-arm64.zip -R matijazezelj/quill
 
 Starting with 0.3.2, a separate macOS job checks the build digest, signs Sparkle and quill with Developer ID, submits the app to Apple for notarisation and staples the ticket. Sparkle signs the final ZIP. A signing or notarisation failure blocks publication.
 

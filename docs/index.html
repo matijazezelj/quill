@@ -107,7 +107,7 @@ footer{color:var(--soft);font-size:14px}
       <div class="logo" aria-hidden="true">q</div>
       <h1>quill: a browser you drive from the keyboard</h1>
       <p>A small browser for macOS and Linux, built in Rust on WebKit. Follow links with Vim-style keys, press Space for commands and block ads and trackers on both platforms.</p>
-      <div class="tags"><a class="gh" href="#install">Get quill 0.6.2</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
+      <div class="tags"><a class="gh" href="#install">Get quill 0.7.0</a><a class="gh" href="https://github.com/matijazezelj/quill">View on GitHub</a><span>macOS 15+</span><span>Linux</span><span>WKWebView / WebKitGTK</span><span>Default-browser capable</span></div>
     </div>
     <div>
       <div class="win" role="img" aria-label="Mock-up of the quill window showing link hints on a page and the Space leader popup">
@@ -257,13 +257,13 @@ footer{color:var(--soft);font-size:14px}
 
 <section class="band alt" id="install">
   <div class="wrap">
-    <h2>Download quill 0.6.2 or build from source</h2>
+    <h2>Download quill 0.7.0 or build from source</h2>
     <div class="grid">
       <div>
         <h3>macOS 15+ · Apple Silicon</h3>
         <p>Install with <a href="https://github.com/matijazezelj/homebrew-tap">Homebrew</a></p>
         <pre><code>brew install --cask matijazezelj/tap/quill</code></pre>
-        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.6.2/quill-0.6.2-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.6.2">release notes</a> for verification and first launch.</p>
+        <p>Or download the <a href="https://github.com/matijazezelj/quill/releases/download/v0.7.0/quill-0.7.0-macos-arm64.zip">Mac ZIP</a>. The app is signed with Developer ID and notarised by Apple. See the <a href="https://github.com/matijazezelj/quill/releases/tag/v0.7.0">release notes</a> for verification and first launch.</p>
         <p>Upgrading from 0.3.0 or earlier? Quit quill and replace the app manually. From 0.3.1, the release app checks for updates automatically. Click <strong>Update</strong> in the title bar to download, then <strong>Relaunch</strong> when you’re ready.</p>
         <p>The build script installs the app in <code>~/Applications</code>. You’ll need Rust installed.</p>
         <pre><code>git clone https://github.com/matijazezelj/quill.git
@@ -273,7 +273,7 @@ scripts/bundle.sh install</code></pre>
       </div>
       <div id="linux">
         <h3>Linux · WebKitGTK</h3>
-        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.6.2">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1, libfido2, libdbus and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
+        <p>For x86-64, choose a <a href="https://github.com/matijazezelj/quill/releases/tag/v0.7.0">DEB, RPM, Arch package or AppImage</a>. The AppImage uses your system’s GTK 3, WebKitGTK 4.1, libfido2, libdbus and GStreamer plugins. The release includes a PKGBUILD for Arch.</p>
         <p>Build from source with Rust, Bash, curl, Python 3 and the development packages for WebKitGTK 2.40+ (4.1 API), GTK 3, GLib 2.70+, libfido2 and libdbus.</p>
         <p>These commands install the libraries and build quill on Ubuntu 24.04.</p>
         <pre><code>sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libfido2-dev libdbus-1-dev
@@ -318,10 +318,11 @@ scripts/install-linux.sh</code></pre>
     ['Command palette', ['SPC SPC lists every action with its keys','Type a few letters to filter: clt finds close tab','Cmd-comma on macOS or Ctrl-comma on Linux opens your settings']],
     ['Link hints', ['Home-row labels (asdfghjkl) on links, buttons and form fields','Type to follow, Backspace undoes a letter, Esc cancels','Reaches into open shadow DOM and same-origin iframes; F opens in a background tab, yf copies the link']],
     ['Floating video', ['Switch tabs while a video plays to watch in the bottom right','SPC k pauses or resumes playback, SPC i returns to the tab','Works with standard video in the main page']],
-    ['Tabs', ['Click a tab or use J/K to switch. Click × to close a tab without switching to it','SPC a lists the open tabs; type part of a title or URL and press Enter','SPC 1–9 jumps to a tab, SPC z back to the one you were on','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs','Tab URLs follow single-page apps (pushState, #fragments)']],
+    ['Tabs', ['Click a tab or use J/K to switch. Click × to close a tab without switching to it','SPC a lists the open tabs; type part of a title or URL and press Enter','SPC 1–9 jumps to a tab, SPC z back to the one you were on','Each tab shows its site\'s icon','Hidden while only one tab is open','target=_blank and window.open become tabs; popups need a click','Reopen any of the last 10 closed tabs','Tab URLs follow single-page apps (pushState, #fragments)']],
     ['Bookmarks', ['SPC m bookmarks the page; a short name makes it a quickmark you can type in the command line','SPC M lists them, Ctrl-D deletes the selected one','Kept in a plain bookmarks.json you can edit']],
     ['Zoom', ['zi / zo / zz, or Cmd-= / Cmd-- / Cmd-0, from 50% to 300%','Remembered per site and applied in every tab showing it','On macOS a trackpad pinch magnifies part of the page, as in Safari']],
-    ['Another browser', ['SPC B hands the current page to Safari, Chrome or any other installed browser','For the site that needs passkeys or something else quill doesn\'t have']],
+    ['Passkeys and security keys', ['Scan a code to sign in with a passkey on your phone','Or plug in a USB security key such as a YubiKey','Experimental and off by default: turn them on in config.toml','The prompt names the site and appears in quill\'s own command line']],
+    ['Another browser', ['SPC B hands the current page to Safari, Chrome or any other installed browser','For the site that needs something quill doesn\'t have, such as passkeys kept on this computer']],
     ['Private tabs', ['SPC p opens one: cookies, storage and cache in memory only','Signed out of everything, and gone when the last private tab closes','No history, no session entry, not among the closed tabs','Links and tabs opened from a private tab stay private']],
     ['Find in page', ['/ highlights every match as you type, with a 3/17 count','Enter keeps them; n and N step through, wrapping around','Lowercase ignores case, a capital makes it exact','The query is typed in quill\'s own command line, not the page']],
     ['Inspect a page', ['g h response headers (cookie names only, not values)','g r the redirect chain that led to the page','g d DNS, connect, TLS and response timings','g s the TLS certificate chain and whether all content is https','g D keeps load timings in the tab strip, page after page','g m memory and CPU of this tab, all tabs and quill','y p copies whatever popup you last opened']],
@@ -353,8 +354,8 @@ scripts/install-linux.sh</code></pre>
   document.getElementById('membars').innerHTML = mem.map(([n, v, c]) =>
     `<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${(v / top * 100).toFixed(1)}%">${v} MB</div></div></div>`).join('');
   document.getElementById('limitlist').innerHTML = [
-    'From 0.7.0, passkeys work only from your phone, by scanning a code; experimental and off by default. iCloud Keychain on the Mac itself needs Apple\'s restricted browser entitlement',
-    'From 0.7.0, USB security keys work on sites opened over https, not in iframes; experimental and off by default',
+    'Passkeys work only from your phone, by scanning a code. iCloud Keychain on the Mac itself needs Apple\'s restricted browser entitlement',
+    'Passkeys and security keys are experimental, and work on sites opened over https, not in iframes',
     'No password manager integration yet',
     'No per-site permission prompts yet',
     'Find in page skips iframes and shadow DOM, and matches don\'t span separate blocks or line breaks',
