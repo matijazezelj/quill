@@ -9,7 +9,8 @@
 name: release
 
 on:
-  # On master, test Apple signing, notarization and the Linux packages without publishing.
+  # On master, test signing, notarization and the Linux packages without publishing. Its
+  # feed is for an update test on the same Mac: it points to a server there.
   workflow_dispatch:
   push:
     tags: ["v*"]
@@ -174,7 +175,7 @@ jobs:
           retention-days: 1
 
   sign:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.ref == 'refs/heads/master'
     needs: notarize
     runs-on: macos-15
     permissions:
@@ -194,9 +195,13 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           test -n "$SPARKLE_PRIVATE_KEY"
+          prefix="http://localhost:8917/"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            prefix="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
+          fi
           echo "$EXPECTED  updates/quill-${GITHUB_REF_NAME#v}-macos-arm64.zip" | shasum -a 256 -c -
           echo "$SPARKLE_PRIVATE_KEY" | target/sparkle/bin/generate_appcast --ed-key-file - \
-            --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
+            --download-url-prefix "$prefix" \
             -o appcast.xml updates
           grep -q 'sparkle:edSignature=' appcast.xml
           grep -q 'sparkle-signatures:' appcast.xml
