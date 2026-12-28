@@ -7,6 +7,10 @@
 //! they ask on together with the page's real origin. Nothing the page says
 //! about where it is counts.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -103,19 +107,52 @@ pub fn check_page(request: &Request, page_url: &str) -> Result<(), Failure> {
     }
 }
 
-/// The script that answers request `id`, for quill's world: the bridge there
-/// passes it on. It does nothing unless the tab still shows a page of `origin`,
-/// so an answer can't reach a site the tab moved to in the meantime.
-pub fn reply_script(origin: &str, id: &str, result: Result<Value, &str>) -> String {
-    let reply = match result {
-        Ok(value) => json!({ "ok": value }),
-        Err(name) => json!({ "error": name }),
-    };
-    format!(
-        "if (self.origin === {}) window.quillKeyReply?.({}, {reply})",
-        json!(origin),
-        json!(id)
-    )
+/// Answers one message of the bridge, in the page that sent it and no other.
+/// Dropped unused, it tells the bridge there's no answer.
+pub type Reply = Box<dyn FnOnce(&str)>;
+
+/// The requests of a tab's pages that wait for an answer, by origin and ID.
+///
+/// They're answered through the message itself, not by running a script: WebKit
+/// counts a script quill runs as the user's doing, and the page's own code runs
+/// as part of it.
+#[derive(Clone, Default)]
+pub struct Replies(Rc<RefCell<HashMap<(String, String), Reply>>>);
+
+impl Replies {
+    /// Keeps `reply` until the request in `message` is answered. False if the
+    /// message isn't a request, or one with its ID is waiting already.
+    pub fn keep(&self, message: &str, reply: Reply) -> bool {
+        #[derive(Deserialize)]
+        struct Head {
+            cmd: String,
+            id: String,
+            origin: String,
+        }
+        let Ok(head) = serde_json::from_str::<Head>(message) else {
+            return false;
+        };
+        let mut waiting = self.0.borrow_mut();
+        let key = (head.origin, head.id);
+        if head.cmd != "webauthn" || waiting.contains_key(&key) {
+            return false;
+        }
+        waiting.insert(key, reply);
+        true
+    }
+
+    /// Answers request `id` of a page of `origin`, if it still waits.
+    pub fn answer(&self, origin: &str, id: &str, result: Result<Value, &str>) {
+        let key = (origin.to_string(), id.to_string());
+        let reply = self.0.borrow_mut().remove(&key);
+        if let Some(reply) = reply {
+            let result = match result {
+                Ok(value) => json!({ "ok": value }),
+                Err(name) => json!({ "error": name }),
+            };
+            reply(&result.to_string());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -123,10 +160,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn answers_check_the_page_first() {
+    fn answers_go_to_the_request_they_are_for() {
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let replies = Replies::default();
+        let ask = |origin: &str, id: &str| {
+            let (name, got) = (format!("{origin} {id}"), got.clone());
+            let message = json!({ "cmd": "webauthn", "origin": origin, "id": id, "ceremony": {} });
+            let reply = move |text: &str| got.borrow_mut().push(format!("{name}: {text}"));
+            replies.keep(&message.to_string(), Box::new(reply))
+        };
+        assert!(ask("https://a.com", "1") && ask("https://b.com", "1"));
+        assert!(!ask("https://a.com", "1"), "its ID is taken");
+        replies.answer("https://c.com", "1", Err("NotAllowedError"));
+        replies.answer("https://a.com", "2", Err("NotAllowedError"));
+        assert!(got.borrow().is_empty());
+        replies.answer("https://b.com", "1", Err("NotAllowedError"));
+        replies.answer("https://b.com", "1", Ok(json!(1)));
+        replies.answer("https://a.com", "1", Ok(json!(1)));
         assert_eq!(
-            reply_script("https://a.com", "\"1", Err("NotAllowedError")),
-            r#"if (self.origin === "https://a.com") window.quillKeyReply?.("\"1", {"error":"NotAllowedError"})"#
+            *got.borrow(),
+            [
+                r#"https://b.com 1: {"error":"NotAllowedError"}"#,
+                r#"https://a.com 1: {"ok":1}"#
+            ]
         );
+        for other in [
+            "",
+            "{}",
+            r#"{"cmd":"yank","origin":"https://a.com","id":"3"}"#,
+        ] {
+            assert!(!replies.keep(other, Box::new(|_| ())), "{other}");
+        }
     }
 }

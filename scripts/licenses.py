@@ -34,7 +34,7 @@ Sirringhaus, which is under the GNU Lesser General Public License, version 2.1
 or later. Its text is below. You may change pxp, and reverse engineer
 quill-passkey to debug such changes. The source of quill-passkey, with the
 changed copy of pxp it is built from (passkey-helper/vendor/pxp; the changes
-are in passkey-helper/vendor/pxp-macos.patch), is in quill's repository, under
+are in passkey-helper/vendor/pxp-quill.patch), is in quill's repository, under
 the tag of each release: https://github.com/matijazezelj/quill
 To use another pxp, change that folder, run "cargo build --release" in
 passkey-helper and replace the installed quill-passkey.

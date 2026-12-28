@@ -30,8 +30,15 @@ def png(color, size=64):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
+def huge(size=16000):
+    """Small to send, large to decode."""
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    head = struct.pack(">IIBBBBB", size, size, 1, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes((size // 8 + 1) * size), 9)) + chunk(b"IEND", b"")
+
+
 class Site(BaseHTTPRequestHandler):
-    icons = {"/red.png": png(RED), "/green.png": png(GREEN), "/blue.png": png(BLUE), "/blocked.png": png(GREEN), "/cross.png": png(RED), "/broken.png": b"not an image"}
+    icons = {"/red.png": png(RED), "/green.png": png(GREEN), "/blue.png": png(BLUE), "/blocked.png": png(GREEN), "/cross.png": png(RED), "/broken.png": b"not an image", "/huge.png": huge()}
     asked = []
 
     def log_message(self, *args):
@@ -45,6 +52,9 @@ class Site(BaseHTTPRequestHandler):
         self.send_response(200 if known else 404)
         self.send_header("Content-Type", "text/html" if icon is None else "image/png")
         self.send_header("Set-Cookie", "who=ann")
+        if icon is not None:
+            self.send_header("Cache-Control", "max-age=3600")
+            self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         if icon is not None:
             self.wfile.write(icon)
@@ -107,9 +117,21 @@ def check(binary, home, port):
     def keys(*args):
         sp.run(["wtype", "-s", "300", "-k", "Shift_L", "-s", "300", *args], env=env, check=True, timeout=10)
 
-    def stored():
-        """What's on disk, in one piece."""
-        return b"".join(p.read_bytes() for p in home.rglob("*") if p.is_file() and "icon" in str(p.parent))
+    def stored(url):
+        """Whether anything on disk names it."""
+        return any(url.encode() in p.read_bytes() for p in home.rglob("*") if p.is_file())
+
+    def memory():
+        """Megabytes of the largest process of this quill, its pages' included."""
+        most = 0
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                if f"HOME={home}\0".encode() in (proc / "environ").read_bytes():
+                    status = (proc / "status").read_text()
+                    most = max(most, int(status.split("VmHWM:")[1].split()[0]) // 1024)
+            except (OSError, IndexError):
+                continue
+        return most
 
     site, other = f"http://localhost:{port}", f"http://127.0.0.1:{port}"
     with open(home / "sway.err", "w") as err, sp.Popen(
@@ -164,8 +186,15 @@ def check(binary, home, port):
                     control("open", url=f"{other}/green")
                     expect(BLUE, GREEN)
                     time.sleep(1)
-                    assert b"/blue.png" in stored(), "looked in the wrong place"
-                    assert b"/green" not in stored().replace(f"{site}/green".encode(), b""), "a private tab's icon was stored"
+                    assert stored(f"{site}/blue.png"), "looked in the wrong place"
+                    assert not stored(f"{other}/green"), "a private tab's icon was stored"
+                    # An icon that would take up gigabytes isn't decoded.
+                    before = memory()
+                    control("open", url=f"{other}/huge")
+                    wait_for(lambda: any(path == "/huge.png" for _, path, _ in Site.asked), "the huge icon")
+                    time.sleep(3)
+                    expect(BLUE)
+                    assert memory() < before + 150, f"from {before} to {memory()} MB"
                     keys("-M", "ctrl", "q", "-m", "ctrl")
                     assert app.wait(timeout=10) == 0
                 finally:

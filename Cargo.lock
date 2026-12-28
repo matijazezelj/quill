@@ -1774,10 +1774,10 @@ version = "0.6.2"
 dependencies = [
  "base64",
  "block2",
- "cairo-rs",
  "directories",
  "gio",
  "gtk",
+ "javascriptcore-rs",
  "muda",
  "objc2",
  "objc2-core-foundation",

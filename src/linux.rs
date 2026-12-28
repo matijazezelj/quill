@@ -25,15 +25,16 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 
-use base64::Engine as _;
-use base64::prelude::BASE64_STANDARD;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use tao::platform::unix::WindowExtUnix;
 use webkit2gtk::ffi as wk;
-use webkit2gtk::glib::translate::{FromGlibPtrContainer, FromGlibPtrFull, ToGlibPtr};
+use webkit2gtk::glib::translate::{
+    FromGlibPtrContainer, FromGlibPtrFull, ToGlibPtr, from_glib_none,
+};
 use webkit2gtk::{
-    Download, DownloadExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
+    AuthenticationRequestExt, ColorChooserRequestExt, Download, DownloadExt, FileChooserRequest,
+    FileChooserRequestExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
     PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt,
     URIRequestExt, URIResponse, URIResponseExt, UserContentInjectedFrames, UserContentManager,
     UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebView,
@@ -43,10 +44,13 @@ use webkit2gtk::{
 pub use crate::web::{
     Certificate, HeadersSlot, PageHeaders, PageTrust, RedirectsSlot, Target, Verdict,
 };
+use crate::webauthn::Replies;
 
 const WORLD_NAME: &str = "quill";
 /// inject.js posts to `window.webkit.messageHandlers.quill`.
 const HANDLER_NAME: &str = "quill";
+/// webauthn-bridge.js posts requests to `window.webkit.messageHandlers.quillKey`.
+const KEY_HANDLER_NAME: &str = "quillKey";
 
 /// Whether `url` parses as a URL at all, so quill never hands WebKit one that doesn't.
 pub fn parses_as_url(url: &str) -> bool {
@@ -249,45 +253,36 @@ pub fn watch_url(web_view: &WebView, on_change: impl Fn(String) + 'static) -> Ur
     UrlWatch
 }
 
-/// Pixels each way: twice what the tab strip shows, for dense screens.
-const ICON_SIZE: i32 = 32;
+/// assets/icon.js posts to `window.webkit.messageHandlers.quillIcon`.
+const ICON_HANDLER_NAME: &str = "quillIcon";
 
 /// Calls `on_change` with the icon of the web view's page as a data: URL, or an
-/// empty string when it has none. WebKit finds and loads the icons, and keeps
-/// them in `folder`, but a private tab's in memory only.
-pub fn watch_icon(web_view: &WebView, folder: &Path, on_change: impl Fn(String) + 'static) {
-    if let Some(context) = web_view.context()
-        && context.favicon_database_directory().is_none()
-    {
-        // WebKit has no icons at all until this is set.
-        context.set_favicon_database_directory(folder.to_str());
-    }
-    web_view.connect_favicon_notify(move |view| {
-        let icon = view.favicon().and_then(|icon| icon_url(&icon));
-        on_change(icon.unwrap_or_default());
+/// empty string when it has none. A script in quill's world finds and loads the
+/// icons. WebKit's own favicon database stays off: it decodes what sites send in
+/// quill's process, at any size.
+pub fn watch_icon(web_view: &WebView, on_change: impl Fn(String) + 'static) {
+    let manager = web_view
+        .user_content_manager()
+        .expect("wry gave the web view no content manager");
+    let page = web_view.downgrade();
+    manager.connect_script_message_received(Some(ICON_HANDLER_NAME), move |_, message| {
+        let shown = page.upgrade().and_then(|view| view.uri());
+        if let Some(icon) = message
+            .js_value()
+            .and_then(|body| crate::icon::from_message(&body.to_string(), shown.as_deref()))
+        {
+            on_change(icon);
+        }
     });
-}
-
-fn icon_url(icon: &cairo::Surface) -> Option<String> {
-    let icon = cairo::ImageSurface::try_from(icon.clone()).ok()?;
-    let (width, height) = (f64::from(icon.width()), f64::from(icon.height()));
-    if width < 1.0 || height < 1.0 {
-        return None;
-    }
-    let size = f64::from(ICON_SIZE);
-    let scale = (size / width).min(size / height);
-    let small = cairo::ImageSurface::create(cairo::Format::ARgb32, ICON_SIZE, ICON_SIZE).ok()?;
-    let draw = cairo::Context::new(&small).ok()?;
-    draw.translate((size - width * scale) / 2.0, (size - height * scale) / 2.0);
-    draw.scale(scale, scale);
-    draw.set_source_surface(&icon, 0.0, 0.0).ok()?;
-    draw.paint().ok()?;
-    let mut png = Vec::new();
-    small.write_to_png(&mut png).ok()?;
-    Some(format!(
-        "data:image/png;base64,{}",
-        BASE64_STANDARD.encode(png)
-    ))
+    manager.register_script_message_handler_in_world(ICON_HANDLER_NAME, WORLD_NAME);
+    manager.add_script(&UserScript::for_world(
+        include_str!("../assets/icon.js"),
+        UserContentInjectedFrames::TopFrame,
+        UserScriptInjectionTime::End,
+        WORLD_NAME,
+        &[],
+        &[],
+    ));
 }
 
 /// The guard's handlers belong to the web view and go away with it.
@@ -779,10 +774,173 @@ pub fn tab_content(
     manager
 }
 
+/// The file choosers a page has open: WebKit lets go of a request once its chooser
+/// is closed. The desktop may show them, so there's not always a window to find.
+#[derive(Clone, Default)]
+pub struct Dialogs(Rc<RefCell<Vec<glib::WeakRef<FileChooserRequest>>>>);
+
+impl Dialogs {
+    /// Whether a chooser is open. For the other kinds, like the one for colours,
+    /// WebKit opens a dialog here. quill has none of its own.
+    pub fn choosing(&self) -> bool {
+        self.0.borrow().iter().any(|r| r.upgrade().is_some())
+            || gtk::Window::list_toplevels()
+                .iter()
+                .any(|w| w.is::<gtk::Dialog>() && w.is_visible())
+    }
+
+    fn opened(&self, request: &FileChooserRequest) {
+        let mut open = self.0.borrow_mut();
+        open.retain(|r| r.upgrade().is_some());
+        open.push(request.downgrade());
+    }
+}
+
+/// Keeps a page's dialogs away while `prompting`: they take the keyboard, and with
+/// it the rest of a PIN. The page is told they were dismissed.
+pub fn hold_dialogs(web_view: &WebView, prompting: Rc<Cell<bool>>) -> Dialogs {
+    let dialogs = Dialogs::default();
+    let (held, open) = (prompting.clone(), dialogs.clone());
+    web_view.connect_run_file_chooser(move |_, request| {
+        if held.get() {
+            request.cancel();
+        } else {
+            open.opened(request);
+        }
+        held.get()
+    });
+    let held = prompting.clone();
+    web_view.connect_run_color_chooser(move |_, request| {
+        if held.get() {
+            request.cancel();
+        }
+        held.get()
+    });
+    let held = prompting.clone();
+    web_view.connect_script_dialog(move |_, _| held.get());
+    let held = prompting.clone();
+    web_view.connect_print(move |_, _| held.get());
+    web_view.connect_authenticate(move |_, request| {
+        if prompting.get() {
+            request.cancel();
+        }
+        prompting.get()
+    });
+    dialogs
+}
+
+/// Calls `on_message` with each request posted to `KEY_HANDLER_NAME`, and with
+/// what answers it. The Rust bindings leave the signal out.
+fn on_request(
+    manager: &ContentController,
+    on_message: impl Fn(String, crate::webauthn::Reply) + 'static,
+) {
+    use javascriptcore::{Context, Value, ValueExt as _};
+    // The bindings keep the C type to themselves.
+    type JSCValue = <Value as glib::object::ObjectType>::GlibType;
+
+    /// A message's way back: one reference to WebKit's reply, answered once.
+    struct Back {
+        reply: *mut wk::WebKitScriptMessageReply,
+        answered: bool,
+    }
+    impl Back {
+        fn send(mut self, value: &Value) {
+            self.answered = true;
+            // SAFETY: a live reply, answered only here, as this takes `self`.
+            unsafe {
+                wk::webkit_script_message_reply_return_value(self.reply, value.to_glib_none().0)
+            };
+        }
+    }
+    impl Drop for Back {
+        fn drop(&mut self) {
+            // SAFETY: `reply` is a reference of this one's own.
+            unsafe {
+                if !self.answered {
+                    let why = c"no answer".as_ptr();
+                    wk::webkit_script_message_reply_return_error_message(self.reply, why);
+                }
+                wk::webkit_script_message_reply_unref(self.reply);
+            }
+        }
+    }
+
+    type Handler = Box<dyn Fn(String, crate::webauthn::Reply)>;
+    unsafe extern "C" fn received(
+        _: *mut wk::WebKitUserContentManager,
+        message: *mut JSCValue,
+        reply: *mut wk::WebKitScriptMessageReply,
+        data: glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean {
+        // SAFETY: WebKit passes a live message and reply, and `data` is the
+        // handler boxed below, which lives as long as the signal is connected.
+        let (message, back, on_message) = unsafe {
+            let back = Back {
+                reply: wk::webkit_script_message_reply_ref(reply),
+                answered: false,
+            };
+            let message: Value = from_glib_none(message);
+            (message, back, &*data.cast::<Handler>())
+        };
+        let context: Option<Context> = message.context();
+        let answer = move |text: &str| {
+            if let Some(context) = context {
+                back.send(&Value::new_string(&context, Some(text)));
+            }
+        };
+        on_message(message.to_string(), Box::new(answer));
+        glib::ffi::GTRUE
+    }
+    unsafe extern "C" fn dropped(data: glib::ffi::gpointer, _: *mut glib::gobject_ffi::GClosure) {
+        // SAFETY: boxed below, and GLib calls this once, when the signal goes.
+        drop(unsafe { Box::from_raw(data.cast::<Handler>()) });
+    }
+
+    let signal = CString::new(format!(
+        "script-message-with-reply-received::{KEY_HANDLER_NAME}"
+    ))
+    .expect("the name has no NUL");
+    let handler: Box<Handler> = Box::new(Box::new(on_message));
+    type Received = unsafe extern "C" fn(
+        *mut wk::WebKitUserContentManager,
+        *mut JSCValue,
+        *mut wk::WebKitScriptMessageReply,
+        glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean;
+    // SAFETY: the signal exists since WebKitGTK 2.40 with `received`'s types.
+    unsafe {
+        let manager: *mut wk::WebKitUserContentManager = manager.to_glib_none().0;
+        glib::gobject_ffi::g_signal_connect_data(
+            manager.cast(),
+            signal.as_ptr(),
+            Some(std::mem::transmute::<Received, unsafe extern "C" fn()>(
+                received,
+            )),
+            Box::into_raw(handler).cast(),
+            Some(dropped),
+            0,
+        );
+    }
+}
+
 /// Lets the pages of a tab use passkeys and security keys: `page` runs in the page itself,
 /// `bridge` in quill's world, after inject.js's handler is set up there.
-/// Main frames only, so a page in an iframe can't ask.
-pub fn add_webauthn(manager: &ContentController, page: &str, bridge: &str) {
+/// Main frames only, so a page in an iframe can't ask. `on_message` gets the
+/// requests the bridge posts, and `replies` what answers them.
+pub fn add_webauthn(
+    manager: &ContentController,
+    page: &str,
+    bridge: &str,
+    replies: Replies,
+    on_message: impl Fn(String) + 'static,
+) {
+    on_request(manager, move |message, reply| {
+        if replies.keep(&message, reply) {
+            on_message(message);
+        }
+    });
+    manager.register_script_message_handler_with_reply(KEY_HANDLER_NAME, Some(WORLD_NAME));
     let (frames, at) = (
         UserContentInjectedFrames::TopFrame,
         UserScriptInjectionTime::Start,

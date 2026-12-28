@@ -65,6 +65,23 @@ fn cbor_bytes(data: &[u8]) -> Option<&[u8]> {
 /// Where the authenticator's model ID is in the data for a new credential.
 const AAGUID: std::ops::Range<usize> = 37..53;
 
+const USER_PRESENT: u8 = 0x01;
+const USER_VERIFIED: u8 = 0x04;
+/// More accounts than a key has room for.
+const MAX_ACCOUNTS: usize = 256;
+
+/// Whether authenticator data is for this job's site, from a key that was
+/// touched, with the user verified if the site insists. libfido2 leaves these
+/// checks to the site.
+fn fits(job: &Job, auth_data: &[u8]) -> bool {
+    let (Some(site), Some(flags)) = (auth_data.get(..32), auth_data.get(32)) else {
+        return false;
+    };
+    site == sha256(job.rp_id.as_bytes())
+        && flags & USER_PRESENT != 0
+        && (job.uv != Need::Required || flags & USER_VERIFIED != 0)
+}
+
 /// An attestation object with no attestation: quill doesn't tell sites which
 /// model of key this is, so that ID is zeroed too, as the spec has it.
 fn attestation_object(auth_data: &[u8]) -> Vec<u8> {
@@ -477,13 +494,16 @@ fn registered(cred: &Cred, job: &Job, resident: bool) -> Option<Value> {
         )
     };
     let mut auth_data = cbor_bytes(&raw)?.to_vec();
+    if !fits(job, &auth_data) || id.is_empty() {
+        return None;
+    }
     auth_data.get_mut(AAGUID)?.fill(0);
     Some(json!({
         "id": base64url(&id),
         "clientDataJSON": base64url(job.client_data.as_bytes()),
         "attestationObject": base64url(&attestation_object(&auth_data)),
         "authenticatorData": base64url(&auth_data),
-        "publicKey": public_key_der(algorithm, &key).map(|k| base64url(&k)),
+        "publicKey": base64url(&public_key_der(algorithm, &key)?),
         "publicKeyAlgorithm": algorithm,
         "resident": resident,
     }))
@@ -518,13 +538,14 @@ fn signed(assertion: &Assertion, i: usize, job: &Job) -> Option<Value> {
     if id.is_empty() && allow.len() == 1 {
         id.clone_from(&allow[0]);
     }
-    if id.is_empty() {
+    let auth_data = cbor_bytes(&raw)?;
+    if id.is_empty() || !allow.is_empty() && !allow.contains(&id) || !fits(job, auth_data) {
         return None;
     }
     Some(json!({
         "id": base64url(&id),
         "clientDataJSON": base64url(job.client_data.as_bytes()),
-        "authenticatorData": base64url(cbor_bytes(&raw)?),
+        "authenticatorData": base64url(auth_data),
         "signature": base64url(&signature),
         "userHandle": (!user.is_empty()).then(|| base64url(&user)),
     }))
@@ -537,7 +558,7 @@ fn account_names(assertion: &Assertion) -> Vec<String> {
     };
     let a = assertion.0;
     // SAFETY: `i` stays below the count.
-    (0..unsafe { ffi::fido_assert_count(a) })
+    (0..unsafe { ffi::fido_assert_count(a) }.min(MAX_ACCOUNTS))
         .map(|i| unsafe {
             text(ffi::fido_assert_user_name(a, i))
                 .filter(|n| !n.is_empty())
@@ -764,7 +785,28 @@ pub fn start(job: Job, report: impl Fn(Progress) + Send + 'static) -> Running {
 
 #[cfg(test)]
 mod tests {
-    use super::{cbor_bytes, sha256};
+    use super::{cbor_bytes, fits, sha256};
+    use crate::key_job::{Job, Kind, Need};
+
+    #[test]
+    fn answers_have_to_fit_the_request() {
+        let job = |uv| Job {
+            rp_id: "example.com".into(),
+            client_data: String::new(),
+            uv,
+            kind: Kind::Get { allow: vec![] },
+        };
+        let data =
+            |site: &str, flags| [&sha256(site.as_bytes())[..], &[flags, 0, 0, 0, 1]].concat();
+        let (any, required) = (job(Need::Preferred), job(Need::Required));
+        assert!(fits(&any, &data("example.com", 1)));
+        assert!(fits(&required, &data("example.com", 5)));
+        assert!(!fits(&required, &data("example.com", 1)), "not verified");
+        assert!(!fits(&any, &data("example.com", 4)), "not touched");
+        assert!(!fits(&any, &data("evil.example", 5)), "another site");
+        assert!(!fits(&any, &data("example.com", 5)[..32]), "cut short");
+        assert!(!fits(&any, &[]));
+    }
 
     #[test]
     fn sha256_of_abc() {

@@ -1,3 +1,5 @@
+// Changed for quill on 2026-12-27: redirects have to stay on wss.
+// See ../../pxp-quill.patch.
 //! WebSocket tunnel-server transport for the caBLE hybrid protocol.
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
@@ -85,6 +87,10 @@ pub(crate) fn build_tunnel_request(
 fn resolve_redirect_target(base: &str, location: &str) -> Result<String, PxpError> {
     let base = Url::parse(base)?;
     let target = base.join(location)?;
+    if target.scheme() != "wss" {
+        warn!("Tunnel redirect leaves wss");
+        return Err(PxpError::ConnectionFailed);
+    }
     Ok(target.to_string())
 }
 
@@ -234,6 +240,9 @@ mod tests {
             resolve_redirect_target(base, "wss://cable.example.net/cable/contact/xyz").unwrap(),
             "wss://cable.example.net/cable/contact/xyz"
         );
+        for other in ["ws://cable.example.com/x", "https://cable.example.com/x", "file:///x"] {
+            assert!(resolve_redirect_target(base, other).is_err(), "{other}");
+        }
     }
 
     #[test]

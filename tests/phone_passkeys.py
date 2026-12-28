@@ -289,7 +289,8 @@ def check(binary, real, home, origin):
         asked = count("request")
         keys("-k", "Escape")
         assert result("cancelled") == {"error": "NotAllowedError"}
-        assert result("popped") == {"error": "NotAllowedError"}
+        time.sleep(2)
+        assert "popped" not in Page.results, "a page opened a tab on its own"
         assert count("request") == asked, "asked again from a new tab"
 
         # A link hint counts as doing something. No Shift first, as in keys():

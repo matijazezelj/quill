@@ -49,6 +49,9 @@
   // A passkey or security key request: "pin" takes one, "wait" and "done" only show text
   // and swallow what's typed. A PIN goes nowhere but in its own message.
   let keyMode = null, keyToken = 0;
+  // From when a prompt that a page brought up takes keys, or 0.
+  const SETTLE_MS = 250;
+  let ready = 0;
   // Same rule as resolve_input: the first word is an engine key and text follows.
   const showEngine = () => {
     const m = q.value.trim().match(/^(\S+)\s+\S/);
@@ -105,6 +108,7 @@
   };
   window.openCmd = (p, text, k) => {
     keyMode = null;
+    ready = 0;
     q.value = "";
     q.type = "text";
     q.readOnly = false;
@@ -124,8 +128,10 @@
     q.focus();
     q.setSelectionRange(text.length, text.length);
   };
-  window.openPick = (p, rows) => {
+  // `fresh`: like openKey's, a list a page brought up.
+  window.openPick = (p, rows, fresh) => {
     openCmd(p, "", []);
+    ready = fresh ? performance.now() + SETTLE_MS : 0;
     picking = true;
     list.className = "pick";
     showCompletions(rows, "");
@@ -151,7 +157,10 @@
     list.replaceChildren(canvas);
   };
   window.openKey = (text, mode, token, code) => {
+    // Kept while one request goes from step to step.
+    const from = keyMode && token === keyToken ? ready : performance.now() + SETTLE_MS;
     openCmd("", "", []);
+    ready = from;
     if (code) drawCode(code);
     keyMode = mode;
     keyToken = token;
@@ -180,6 +189,10 @@
     send({ cmd: "complete", text: q.value });
   });
   q.addEventListener("keydown", (e) => {
+    // The key press that made the page ask can come here too, once the page is
+    // done with it. It's no part of a PIN, and chooses nothing. The short wait is
+    // for events that only have the time they arrived.
+    if (e.timeStamp < ready) return e.preventDefault();
     if (keyMode) {
       if (e.key === "Tab") e.preventDefault();
       else if (e.key === "Escape" || (e.key === "Enter" && keyMode === "done")) send({ cmd: "cancel" });

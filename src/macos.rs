@@ -16,7 +16,7 @@
 //! Content blocking uses WebKit's compiled rule lists, kept in WebKit's own
 //! store so a list is only compiled again when it changes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::{self, NonNull};
@@ -24,8 +24,10 @@ use std::rc::Rc;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
-use objc2::{DeclaredClass, MainThreadOnly, Message, define_class, msg_send};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, NSObject, ProtocolObject, Sel};
+use objc2::{
+    ClassType, DeclaredClass, MainThreadOnly, Message, class, define_class, msg_send, sel,
+};
 use objc2_core_foundation::{CFArray, CFDate, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse,
@@ -38,8 +40,9 @@ use objc2_security::{
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKDownload, WKDownloadDelegate,
-    WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationResponse, WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler,
+    WKFrameInfo, WKFullscreenState, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
+    WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKOpenPanelParameters,
+    WKScriptMessage, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
     WKWebViewConfiguration, WKWebsiteDataStore,
 };
@@ -47,10 +50,13 @@ use objc2_web_kit::{
 pub use crate::web::{
     Certificate, HeadersSlot, PageHeaders, PageTrust, RedirectsSlot, Target, Verdict,
 };
+use crate::webauthn::Replies;
 
 const WORLD_NAME: &str = "quill";
 /// inject.js posts to `window.webkit.messageHandlers.quill`.
 const HANDLER_NAME: &str = "quill";
+/// webauthn-bridge.js posts requests to `window.webkit.messageHandlers.quillKey`.
+const KEY_HANDLER_NAME: &str = "quillKey";
 
 struct HandlerIvars {
     on_message: Box<dyn Fn(String)>,
@@ -71,28 +77,69 @@ define_class!(
             _controller: &WKUserContentController,
             message: &WKScriptMessage,
         ) {
-            // SAFETY: WebKit calls this on the main thread with a live message;
-            // these are all plain getters on it.
-            let (main_frame, origin, body) = unsafe {
-                let frame = message.frameInfo();
-                let origin = frame.securityOrigin();
-                let origin = (origin.protocol(), origin.host(), origin.port());
-                (frame.isMainFrame(), origin, message.body())
-            };
-            if !main_frame {
-                return;
-            }
-            if let Ok(body) = body.downcast::<NSString>() {
-                let body = body.to_string();
-                let (scheme, host, port) = origin;
-                let origin = serialize_origin(&scheme.to_string(), &host.to_string(), port);
-                if origin_allows(&body, origin.as_deref()) {
-                    (this.ivars().on_message)(body);
-                }
+            if let Some(body) = main_frame_message(message) {
+                (this.ivars().on_message)(body);
             }
         }
     }
 );
+
+struct RequestIvars {
+    replies: Replies,
+    on_message: Box<dyn Fn(String)>,
+}
+
+define_class!(
+    /// Takes passkey requests, which are answered later through the message.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = RequestIvars]
+    struct RequestHandler;
+
+    unsafe impl NSObjectProtocol for RequestHandler {}
+
+    unsafe impl WKScriptMessageHandlerWithReply for RequestHandler {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:replyHandler:))]
+        fn did_receive(
+            &self,
+            _controller: &WKUserContentController,
+            message: &WKScriptMessage,
+            reply: &DynBlock<dyn Fn(*mut AnyObject, *mut NSString)>,
+        ) {
+            // WebKit refuses the message itself once its block goes unused.
+            let reply = reply.copy();
+            let Some(body) = main_frame_message(message) else {
+                return;
+            };
+            let answer = move |text: &str| {
+                let text = NSString::from_str(text);
+                reply.call((Retained::as_ptr(&text) as *mut AnyObject, ptr::null_mut()));
+            };
+            if self.ivars().replies.keep(&body, Box::new(answer)) {
+                (self.ivars().on_message)(body);
+            }
+        }
+    }
+);
+
+/// The text of a message from the main frame, if its origin allows it.
+fn main_frame_message(message: &WKScriptMessage) -> Option<String> {
+    // SAFETY: WebKit hands out live messages on the main thread; these are all
+    // plain getters on one.
+    let (main_frame, origin, body) = unsafe {
+        let frame = message.frameInfo();
+        let origin = frame.securityOrigin();
+        let origin = (origin.protocol(), origin.host(), origin.port());
+        (frame.isMainFrame(), origin, message.body())
+    };
+    if !main_frame {
+        return None;
+    }
+    let body = body.downcast::<NSString>().ok()?.to_string();
+    let (scheme, host, port) = origin;
+    let origin = serialize_origin(&scheme.to_string(), &host.to_string(), port);
+    origin_allows(&body, origin.as_deref()).then_some(body)
+}
 
 /// An origin as scripts see it in `self.origin`, from WKSecurityOrigin's parts.
 /// WebKit gives port 0 for the scheme's default. None without a host.
@@ -319,6 +366,170 @@ define_class!(
     }
 );
 
+struct DialogIvars {
+    wry: Retained<ProtocolObject<dyn WKUIDelegate>>,
+    prompting: Rc<Cell<bool>>,
+    choosing: Cell<bool>,
+}
+
+// Sits in front of wry's delegate for the one dialog it shows for pages, the
+// file panel, and hands everything else to it.
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = DialogIvars]
+    struct DialogGuard;
+
+    impl DialogGuard {
+        #[unsafe(method(respondsToSelector:))]
+        fn responds_to_selector(&self, sel: Sel) -> bool {
+            // SAFETY: plain NSObject respondsToSelector: on ourselves.
+            let ours: bool = unsafe { msg_send![super(self), respondsToSelector: sel] };
+            ours || self.ivars().wry.respondsToSelector(sel)
+        }
+
+        #[unsafe(method(forwardingTargetForSelector:))]
+        fn forwarding_target(&self, _sel: Sel) -> *mut AnyObject {
+            // Only reached for selectors we don't implement; ivars keep wry's delegate alive.
+            Retained::as_ptr(&self.ivars().wry) as *mut AnyObject
+        }
+    }
+
+    unsafe impl NSObjectProtocol for DialogGuard {}
+
+    unsafe impl WKUIDelegate for DialogGuard {
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn run_open_panel(
+            &self,
+            web_view: &WKWebView,
+            parameters: &WKOpenPanelParameters,
+            frame: &WKFrameInfo,
+            handler: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
+        ) {
+            let ivars = self.ivars();
+            if ivars.prompting.get() || ivars.choosing.get() {
+                handler.call((ptr::null_mut(),));
+                return;
+            }
+            ivars.choosing.set(true);
+            // SAFETY: forwarding WebKit's own live arguments to wry's delegate, which
+            // shows the panel, waits for it and calls the handler exactly once.
+            unsafe {
+                ivars
+                    .wry
+                    .webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler(
+                        web_view, parameters, frame, handler,
+                    );
+            }
+            ivars.choosing.set(false);
+        }
+    }
+);
+
+/// The web view doesn't keep its delegate alive, so this does.
+pub struct Dialogs(Retained<DialogGuard>);
+
+impl Dialogs {
+    /// Whether the page's file panel is open.
+    pub fn choosing(&self) -> bool {
+        self.0.ivars().choosing.get()
+    }
+}
+
+/// Keeps a page's file panel away while `prompting`: it takes the keyboard, and
+/// with it a PIN. The page is told it was dismissed.
+pub fn hold_dialogs(web_view: &WKWebView, prompting: Rc<Cell<bool>>) -> Dialogs {
+    let mtm = MainThreadMarker::new().expect("dialogs held off the main thread");
+    // SAFETY: on the main thread with a live web view; wry sets its delegate
+    // once, while building, and never again, so it can't replace ours later.
+    unsafe {
+        let wry = web_view.UIDelegate().expect("wry set no UI delegate");
+        let guard = mtm.alloc::<DialogGuard>().set_ivars(DialogIvars {
+            wry,
+            prompting,
+            choosing: Cell::new(false),
+        });
+        let guard: Retained<DialogGuard> = msg_send![super(guard), init];
+        web_view.setUIDelegate(Some(ProtocolObject::from_ref(&*guard)));
+        Dialogs(guard)
+    }
+}
+
+/// Whether the page may go full screen. It gets a window of its own for that, which
+/// takes the keyboard and doesn't show quill's prompts.
+pub fn allow_fullscreen(web_view: &WKWebView, allow: bool) {
+    // SAFETY: a live web view, on the main thread.
+    unsafe {
+        web_view
+            .configuration()
+            .preferences()
+            .setElementFullscreenEnabled(allow);
+    }
+}
+
+/// Whether the page is full screen, or on its way there or back.
+pub fn is_fullscreen(web_view: &WKWebView) -> bool {
+    // SAFETY: plain getter on a live web view, on the main thread.
+    unsafe { web_view.fullscreenState() != WKFullscreenState::NotInFullscreen }
+}
+
+type Keyboard = (Retained<WKWebView>, Rc<Cell<bool>>);
+
+thread_local! {
+    /// The web view that keeps the keyboard, and while what.
+    static KEYBOARD: RefCell<Option<Keyboard>> = const { RefCell::new(None) };
+}
+
+/// While `prompting`, `web_view` gives the keyboard up only to a click. Otherwise a
+/// page would get it, and the rest of a PIN, by focusing a field: WebKit then makes
+/// the page's view the first responder.
+pub fn keep_keyboard(web_view: &WKWebView, prompting: Rc<Cell<bool>>) {
+    KEYBOARD.set(Some((web_view.retain(), prompting)));
+    let sel = sel!(resignFirstResponder);
+    // SAFETY: on the main thread. `class` is wry's subclass of WKWebView, which
+    // doesn't have the method itself, so this overrides the inherited one with the
+    // same signature.
+    unsafe {
+        let class: &AnyClass = msg_send![web_view, class];
+        let inherited = class.instance_method(sel).expect("a view is a responder");
+        let types = objc2::ffi::method_getTypeEncoding(inherited);
+        let resign: unsafe extern "C-unwind" fn(&WKWebView, Sel) -> Bool = resign_first_responder;
+        let imp: Imp = std::mem::transmute(resign);
+        let added = objc2::ffi::class_addMethod(ptr::from_ref(class).cast_mut(), sel, imp, types);
+        assert!(
+            added.as_bool(),
+            "wry's web view decides about its focus itself"
+        );
+    }
+}
+
+unsafe extern "C-unwind" fn resign_first_responder(this: &WKWebView, _: Sel) -> Bool {
+    let kept = KEYBOARD.with_borrow(|k| {
+        k.as_ref()
+            .is_some_and(|(view, prompting)| ptr::eq(&**view, this) && prompting.get())
+    });
+    if kept && !clicking() {
+        return Bool::NO;
+    }
+    // SAFETY: the method this overrides, on the same live view.
+    Bool::new(unsafe { msg_send![super(this, WKWebView::class()), resignFirstResponder] })
+}
+
+/// Whether the event being handled is the press of a mouse button.
+fn clicking() -> bool {
+    // NSEventType's left, right and other mouse down.
+    const DOWN: [usize; 3] = [1, 3, 25];
+    // SAFETY: plain getters on the main thread, where views get their focus.
+    unsafe {
+        let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+        let event: Option<Retained<AnyObject>> = msg_send![&app, currentEvent];
+        event.is_some_and(|event| {
+            let kind: usize = msg_send![&event, type];
+            DOWN.contains(&kind)
+        })
+    }
+}
+
 struct Download {
     // Retained so the identity check can't match a new object at a freed address.
     download: Retained<WKDownload>,
@@ -519,34 +730,18 @@ impl Drop for UrlWatch {
 
 /// assets/icon.js posts to `window.webkit.messageHandlers.quillIcon`.
 const ICON_HANDLER_NAME: &str = "quillIcon";
-/// More than a PNG of 32x32 pixels takes in base64.
-const MAX_ICON: usize = 8 * 1024;
 
 /// Calls `on_change` with the icon of the web view's page as a data: URL, or an
 /// empty string when it has none. WKWebView doesn't offer icons, so a script in
 /// quill's world finds and loads them. Nothing is kept but WebKit's own cache,
 /// which a private tab has in memory only.
-pub fn watch_icon(
-    web_view: &WKWebView,
-    _folder: &std::path::Path,
-    on_change: impl Fn(String) + 'static,
-) {
+pub fn watch_icon(web_view: &WKWebView, on_change: impl Fn(String) + 'static) {
     let mtm = MainThreadMarker::new().expect("icons watched off the main thread");
     let page = objc2::rc::Weak::from(web_view);
     let on_message = move |message: String| {
-        #[derive(serde::Deserialize)]
-        struct Icon {
-            origin: String,
-            icon: String,
-        }
-        // A page that's gone may still have something to say.
         let shown = page.load().and_then(|view| web_view_url(&view));
-        let shown = shown.and_then(|url| url::Url::parse(&url).ok());
-        if let Ok(message) = serde_json::from_str::<Icon>(&message)
-            && shown.is_some_and(|url| url.origin().ascii_serialization() == message.origin)
-            && is_icon(&message.icon)
-        {
-            on_change(message.icon);
+        if let Some(icon) = crate::icon::from_message(&message, shown.as_deref()) {
+            on_change(icon);
         }
     };
     let handler = mtm.alloc::<MessageHandler>().set_ivars(HandlerIvars {
@@ -574,19 +769,6 @@ pub fn watch_icon(
         );
         content.addUserScript(&script);
     }
-}
-
-/// Whether this is what assets/icon.js sends: nothing, or a small PNG.
-fn is_icon(icon: &str) -> bool {
-    let Some(data) = icon.strip_prefix("data:image/png;base64,") else {
-        return icon.is_empty();
-    };
-    // How every PNG starts.
-    data.len() <= MAX_ICON
-        && data.starts_with("iVBORw0KGgo")
-        && data
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
 }
 
 /// Calls `on_change` with the web view's URL whenever it changes. Unlike the
@@ -1031,12 +1213,30 @@ pub fn tab_configuration(
 }
 
 /// Adds the passkey scripts to a tab's main frame: `page` in the page's own
-/// world, `bridge` in quill's, where it can post to the message handler.
-pub fn add_webauthn(content: &ContentController, page: &str, bridge: &str) {
+/// world, `bridge` in quill's. `on_message` gets the requests the bridge posts,
+/// and `replies` what answers them.
+pub fn add_webauthn(
+    content: &ContentController,
+    page: &str,
+    bridge: &str,
+    replies: Replies,
+    on_message: impl Fn(String) + 'static,
+) {
     let mtm = MainThreadMarker::new().expect("passkey scripts off the main thread");
+    let handler = mtm.alloc::<RequestHandler>().set_ivars(RequestIvars {
+        replies,
+        on_message: Box::new(on_message),
+    });
+    // SAFETY: plain NSObject init of a freshly allocated object.
+    let handler: Retained<RequestHandler> = unsafe { msg_send![super(handler), init] };
     // SAFETY: on the main thread (checked above) with a live controller.
     unsafe {
         let quill = WKContentWorld::worldWithName(&NSString::from_str(WORLD_NAME), mtm);
+        content.addScriptMessageHandlerWithReply_contentWorld_name(
+            ProtocolObject::from_ref(&*handler),
+            &quill,
+            &NSString::from_str(KEY_HANDLER_NAME),
+        );
         for (source, world) in [(bridge, quill), (page, WKContentWorld::pageWorld(mtm))] {
             let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                 WKUserScript::alloc(mtm),
@@ -1092,22 +1292,6 @@ mod tests {
         assert_eq!(origin("http", "localhost", 0), some("http://localhost"));
         assert_eq!(origin("file", "", 0), None);
         assert_eq!(origin("", "", 0), None);
-    }
-
-    #[test]
-    fn icons_are_small_pngs() {
-        assert!(is_icon(""));
-        assert!(is_icon("data:image/png;base64,iVBORw0KGgoAAAA+/w=="));
-        for bad in [
-            "https://example.com/icon.png",
-            "data:image/svg+xml;base64,iVBORw0KGgo",
-            "data:image/png;base64,PHN2Zz4=",
-            "data:image/png;base64,iVBORw0KGgo\" onerror=\"x",
-        ] {
-            assert!(!is_icon(bad), "{bad}");
-        }
-        let long = format!("data:image/png;base64,iVBORw0KGgo{}", "A".repeat(MAX_ICON));
-        assert!(!is_icon(&long));
     }
 
     #[test]

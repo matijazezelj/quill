@@ -178,7 +178,7 @@ Menu:
 | Cmd-= / Cmd-- / Cmd-0 | Zoom in / out / actual size |
 | Ctrl-Cmd-F | Fullscreen |
 
-Each tab in the strip shows its site's icon, once the tab has loaded. Icons are kept on disk with the sites' other data, a private tab's only in memory. On macOS, an icon that's only offered as SVG, or that's on another host that doesn't let the page read it, isn't shown. Clicking a tab in the strip switches to it. With a single tab the strip is hidden, so the page starts at the top of the window. It comes back while there is status to show: a download in progress, its result for 5 seconds, "updating block lists…" or a block-list error.
+Each tab in the strip shows its site's icon, once the tab has loaded. Icons are cached like the rest of a page, a private tab's only in memory. An icon that's only offered as SVG, or that's on another host that doesn't let the page read it, isn't shown. Clicking a tab in the strip switches to it. With a single tab the strip is hidden, so the page starts at the top of the window. It comes back while there is status to show: a download in progress, its result for 5 seconds, "updating block lists…" or a block-list error.
 
 Hints are home-row labels (`asdfghjkl`); type one to follow it, Backspace to undo a letter, Esc to cancel. Links inside open shadow roots and same-origin iframes are included; `F` and `yf` resolve a frame's links against that frame's base URL.
 

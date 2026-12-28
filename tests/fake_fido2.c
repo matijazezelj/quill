@@ -61,6 +61,17 @@ static void note(const char *what, const char *detail) {
     fclose(f);
 }
 
+// How the next answers are wrong, if FAKE_ANSWER names a file that says so.
+static int wrong(const char *how) {
+    char now[16] = "";
+    FILE *f = fopen(getenv("FAKE_ANSWER"), "r");
+    if (f) {
+        if (fscanf(f, "%15s", now) != 1) now[0] = 0;
+        fclose(f);
+    }
+    return !strcmp(now, how);
+}
+
 static int touched(void) { return unlink(getenv("FAKE_TOUCH")) == 0; }
 
 static void copy_id(unsigned char *to, const unsigned char *id, size_t len) {
@@ -128,7 +139,13 @@ static int approve(fido_dev_t *dev, const char *pin) {
 }
 
 static unsigned char flags(const char *pin) {
-    return CTAP_AUTHDATA_USER_PRESENT | (pin ? CTAP_AUTHDATA_USER_VERIFIED : 0);
+    return (wrong("untouched") ? 0 : CTAP_AUTHDATA_USER_PRESENT) |
+           (pin && !wrong("unverified") ? CTAP_AUTHDATA_USER_VERIFIED : 0);
+}
+
+static void site_hash(const char *rp, unsigned char *to) {
+    if (wrong("site")) rp = "evil.example";
+    SHA256((const unsigned char *)rp, strlen(rp), to);
 }
 
 fido_cred_t *fido_cred_new(void) { return calloc(1, sizeof(fido_cred_t)); }
@@ -179,7 +196,7 @@ int fido_dev_make_cred(fido_dev_t *dev, fido_cred_t *c, const char *pin) {
 
     // CBOR byte string: RP ID hash, flags, counter, AAGUID, ID, COSE key.
     unsigned char *start = c->auth_data + 2, *p = start;
-    SHA256((const unsigned char *)c->rp, strlen(c->rp), p);
+    site_hash(c->rp, p);
     p += 32;
     *p++ = flags(pin) | CTAP_AUTHDATA_ATT_CRED;
     memset(p, 0, 4);
@@ -242,7 +259,7 @@ int fido_dev_get_assert(fido_dev_t *dev, fido_assert_t *a, const char *pin) {
         if (!fits || strcmp(stored[j].rp, a->rp)) continue;
         struct found *f = &a->found[a->count++];
         unsigned char message[69] = {0};
-        SHA256((const unsigned char *)a->rp, strlen(a->rp), message);
+        site_hash(a->rp, message);
         message[32] = flags(pin);
         message[36] = 1;
         memcpy(message + 37, a->hash, 32);
@@ -255,6 +272,7 @@ int fido_dev_get_assert(fido_dev_t *dev, fido_assert_t *a, const char *pin) {
         EVP_DigestSign(sign, f->sig, &f->sig_len, message, sizeof message);
         EVP_MD_CTX_free(sign);
         memcpy(f->id, stored[j].id, ID);
+        if (wrong("credential")) f->id[1] ^= 1;
         if (!a->allowed) {
             memcpy(f->user_id, stored[j].user_id, sizeof f->user_id);
             f->user_id_len = stored[j].user_id_len;
