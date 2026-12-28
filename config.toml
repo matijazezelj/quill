@@ -18,7 +18,7 @@ auto_pip = true
 [passkeys]
 enabled = false
 
-# Linux only: lets https pages use a USB security key (WebAuthn). Experimental.
+# Lets https pages use a USB security key (WebAuthn). Experimental.
 # After changing it, SPC R applies it to tabs opened from then on.
 [security_keys]
 enabled = false
